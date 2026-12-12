@@ -4,6 +4,8 @@ function post_config_uboot_target__enable_rockusb_and_ums() {
 	[[ -x ./scripts/config ]] || exit_with_error "U-Boot scripts/config not found" "$(pwd)"
 
 	./scripts/config \
+		--enable CONFIG_ADC \
+		--enable CONFIG_SARADC_ROCKCHIP \
 		--enable CONFIG_USB_GADGET \
 		--enable CONFIG_USB_GADGET_DOWNLOAD \
 		--enable CONFIG_USB_DWC3 \
@@ -13,7 +15,9 @@ function post_config_uboot_target__enable_rockusb_and_ums() {
 		--enable CONFIG_CMD_USB_MASS_STORAGE \
 		--set-val CONFIG_USB_GADGET_VENDOR_NUM 0x2207 \
 		--set-val CONFIG_USB_GADGET_PRODUCT_NUM 0x350a \
-		--set-str CONFIG_USB_GADGET_MANUFACTURER "Rockchip"
+		--set-str CONFIG_USB_GADGET_MANUFACTURER "Rockchip" \
+		--set-val CONFIG_FASTBOOT_BUF_ADDR 0x0c000000 \
+		--set-val CONFIG_FASTBOOT_BUF_SIZE 0x04000000
 
 	make olddefconfig || exit_with_error "Failed to update U-Boot .config with olddefconfig"
 }
