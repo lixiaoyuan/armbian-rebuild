@@ -32,9 +32,22 @@ function post_config_uboot_target__enable_rockusb_and_ums() {
 	if [[ -f "${uboot_dtsi}" ]] && ! grep -q "custom-lz-d3588-saradc" "${uboot_dtsi}"; then
 		cat <<'EOF' >> "${uboot_dtsi}"
 
-/* custom-lz-d3588-saradc: enable SARADC (ch1 key) and force USB0 peripheral mode in U-Boot */
+/* custom-lz-d3588-saradc: enable SARADC (ch1 key) with fixed 1.8V vref (no PMIC in U-Boot) and USB0 peripheral mode */
+/ {
+	vcc_1v8_saradc_uboot: regulator-vcc-1v8-saradc-uboot {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_1v8_saradc_uboot";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+		bootph-all;
+	};
+};
+
 &saradc {
 	bootph-all;
+	vref-supply = <&vcc_1v8_saradc_uboot>;
 	status = "okay";
 };
 
@@ -153,4 +166,27 @@ EOF
 	mkdir -p "${SDCARD}/etc/systemd/system/multi-user.target.wants"
 	ln -sf ../rtc-hym8563-rebind.service "${SDCARD}/etc/systemd/system/multi-user.target.wants/rtc-hym8563-rebind.service"
 	display_alert "Installed HYM8563 RTC rebind service" "${BOARD}" "info"
+}
+
+function post_customize_image__patch_aic8800_sdio_clock() {
+	local hdr
+	for hdr in "${SDCARD}"/usr/src/aic8800-sdio-*/SDIO/driver_fw/driver/aic8800/aic8800_bsp/aic_bsp_driver.h; do
+		[[ -f "${hdr}" ]] || continue
+		display_alert "Patching AIC8800 SDIO clock to 25MHz for RK3588 legacy 3.3V SDIO" "${hdr#${SDCARD}}" "info"
+		sed -i 's/#define FEATURE_SDIO_CLOCK[[:space:]]*50000000/#define FEATURE_SDIO_CLOCK          25000000/' "${hdr}" || \
+			exit_with_error "Failed to patch AIC8800 SDIO clock" "${hdr}"
+
+		local src_dir="${hdr%/SDIO/driver_fw/driver/aic8800/aic8800_bsp/aic_bsp_driver.h}"
+		local pkg_ver="${src_dir##*/aic8800-sdio-}"
+		local kver
+		kver="$(basename "${SDCARD}"/lib/modules/*-rockchip64 2>/dev/null | head -n 1)"
+		if [[ -n "${kver}" && -n "${pkg_ver}" ]]; then
+			chroot_sdcard dkms remove -m aic8800-sdio -v "${pkg_ver}" -k "${kver}" --all || true
+			chroot_sdcard dkms build -m aic8800-sdio -v "${pkg_ver}" -k "${kver}" || \
+				exit_with_error "Failed to rebuild aic8800-sdio DKMS at 25MHz" "${pkg_ver}"
+			chroot_sdcard dkms install -m aic8800-sdio -v "${pkg_ver}" -k "${kver}" --force || \
+				exit_with_error "Failed to install aic8800-sdio DKMS at 25MHz" "${pkg_ver}"
+			display_alert "Rebuilt aic8800-sdio DKMS with 25MHz SDIO clock" "${pkg_ver} (${kver})" "info"
+		fi
+	done
 }
