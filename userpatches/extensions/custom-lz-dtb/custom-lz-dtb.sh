@@ -12,7 +12,10 @@ function post_config_uboot_target__enable_rockusb_and_ums() {
 		--enable CONFIG_USB_GADGET \
 		--enable CONFIG_USB_GADGET_DOWNLOAD \
 		--enable CONFIG_USB_DWC3 \
+		--enable CONFIG_USB_DWC3_GADGET \
 		--enable CONFIG_USB_DWC3_GENERIC \
+		--enable CONFIG_PHY_ROCKCHIP_INNO_USB2 \
+		--enable CONFIG_PHY_ROCKCHIP_USBDP \
 		--enable CONFIG_USB_FUNCTION_ROCKUSB \
 		--enable CONFIG_CMD_ROCKUSB \
 		--enable CONFIG_CMD_USB_MASS_STORAGE \
@@ -29,9 +32,15 @@ function post_config_uboot_target__enable_rockusb_and_ums() {
 	if [[ -f "${uboot_dtsi}" ]] && ! grep -q "custom-lz-d3588-saradc" "${uboot_dtsi}"; then
 		cat <<'EOF' >> "${uboot_dtsi}"
 
-/* custom-lz-d3588-saradc: enable SARADC in U-Boot for recovery/loader key (ch1) */
+/* custom-lz-d3588-saradc: enable SARADC (ch1 key) and force USB0 peripheral mode in U-Boot */
 &saradc {
 	bootph-all;
+	status = "okay";
+};
+
+&usb_host0_xhci {
+	dr_mode = "peripheral";
+	/delete-property/ usb-role-switch;
 	status = "okay";
 };
 EOF
