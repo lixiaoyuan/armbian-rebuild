@@ -20,7 +20,7 @@ jobs:
           armbian_release: trixie
           armbian_ui: gnome
           armbian_config_name: opi5plus
-          armbian_extensions: custom-lz-dtb
+          armbian_extensions: custom-lz-dtb,radxa-aic8800
           armbian_compress: 'sha,img,xz'
           armbian_runner_clean: 'yes'
           armbian_release_tag: opi5plus-trixie-gnome-6.18.67

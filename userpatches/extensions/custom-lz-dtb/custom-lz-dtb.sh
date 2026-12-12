@@ -36,4 +36,22 @@ function image_specific_armbian_env_ready__install_lz_dtb() {
 	sed -i '/^fdtfile=/d' "${boot_env}" || exit_with_error "Could not update boot environment" "${boot_env}"
 	printf 'fdtfile=%s\n' "${dtb}" >> "${boot_env}" || exit_with_error "Could not select custom DTB" "${boot_env}"
 	display_alert "Selected custom boot DTB" "${dtb}" "info"
+
+	local rtc_svc="${SDCARD}/etc/systemd/system/rtc-hym8563-rebind.service"
+	cat <<-'EOF' > "${rtc_svc}"
+		[Unit]
+		Description=Ensure HYM8563 RTC on i2c-6@0x51 is bound
+		After=systemd-modules-load.service
+		ConditionPathExists=!/dev/rtc0
+
+		[Service]
+		Type=oneshot
+		ExecStart=/bin/sh -c "modprobe rtc-hym8563; echo 6-0051 > /sys/bus/i2c/drivers/rtc-hym8563/bind || true"
+
+		[Install]
+		WantedBy=multi-user.target
+	EOF
+	mkdir -p "${SDCARD}/etc/systemd/system/multi-user.target.wants"
+	ln -sf ../rtc-hym8563-rebind.service "${SDCARD}/etc/systemd/system/multi-user.target.wants/rtc-hym8563-rebind.service"
+	display_alert "Installed HYM8563 RTC rebind service" "${BOARD}" "info"
 }
