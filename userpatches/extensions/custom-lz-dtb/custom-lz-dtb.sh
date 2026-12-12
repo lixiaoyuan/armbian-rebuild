@@ -1,3 +1,23 @@
+function post_config_uboot_target__enable_rockusb_and_ums() {
+	display_alert "Enabling U-Boot rockusb and UMS support" "${BOARD}" "info"
+
+	[[ -x ./scripts/config ]] || exit_with_error "U-Boot scripts/config not found" "$(pwd)"
+
+	./scripts/config \
+		--enable CONFIG_USB_GADGET \
+		--enable CONFIG_USB_GADGET_DOWNLOAD \
+		--enable CONFIG_USB_DWC3 \
+		--enable CONFIG_USB_DWC3_GENERIC \
+		--enable CONFIG_USB_FUNCTION_ROCKUSB \
+		--enable CONFIG_CMD_ROCKUSB \
+		--enable CONFIG_CMD_USB_MASS_STORAGE \
+		--set-val CONFIG_USB_GADGET_VENDOR_NUM 0x2207 \
+		--set-val CONFIG_USB_GADGET_PRODUCT_NUM 0x350a \
+		--set-str CONFIG_USB_GADGET_MANUFACTURER "Rockchip"
+
+	make olddefconfig || exit_with_error "Failed to update U-Boot .config with olddefconfig"
+}
+
 function image_specific_armbian_env_ready__install_lz_dtb() {
 	local dtb="rockchip/rk3588-lz-d3588.dtb"
 	local source_dtb="${EXTENSION_DIR}/${dtb##*/}"
