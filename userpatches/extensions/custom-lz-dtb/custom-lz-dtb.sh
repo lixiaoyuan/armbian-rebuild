@@ -90,14 +90,14 @@ new_chk_fn = '''void rockchip_dnl_mode_check(void)
 
 s_new, n1 = re.subn(
     r"__weak\s+int\s+rockchip_dnl_key_pressed\s*\(\s*void\s*\)\s*\{.*?\n\}",
-    new_key_fn,
+    lambda _m: new_key_fn,
     s,
     count=1,
     flags=re.S,
 )
 s_new, n2 = re.subn(
     r"void\s+rockchip_dnl_mode_check\s*\(\s*void\s*\)\s*\{.*?\n\}",
-    new_chk_fn,
+    lambda _m: new_chk_fn,
     s_new,
     count=1,
     flags=re.S,
