@@ -31,7 +31,7 @@ jobs:
           armbian_release: trixie
           armbian_ui: server
           armbian_config_name: opi5plus
-          armbian_extensions: radxa-aic8800,custom-lz-dtb
+          armbian_extensions: radxa-aic8800,custom-lz-dtb,d3588-graphics
           armbian_compress: 'sha,img,xz'
           armbian_runner_clean: 'yes'
           armbian_release_tag: opi5plus-trixie-server-6.18.67
