@@ -7,28 +7,34 @@ function post_family_config__orangepi5plus_use_mainline_uboot() {
 function post_config_uboot_target__configure_vendor_uboot_loader() {
 	display_alert "Configuring Vendor U-Boot for Liontron D-3588 (rk3588-evb + RockUSB Loader)" "${BOARD}" "info"
 
-	[[ -x ./scripts/config ]] || exit_with_error "U-Boot scripts/config not found" "$(pwd)"
+	[[ -f .config ]] || exit_with_error "U-Boot .config not found" "$(pwd)"
+
+	set_uboot_cfg() {
+		local key="$1" line="$2"
+		sed -i -E "/^(${key}=|# ${key} is not set\$)/d" .config
+		printf '%s\n' "${line}" >> .config
+	}
 
 	# Use rk3588-evb DTB (same as liontron-d3588_defconfig):
 	# - adc-keys on saradc ch1 mapped to KEY_VOLUMEUP (triggers native Rockchip Loader mode)
 	# - usbdrd_dwc3_0 keeps dr_mode="otg" (rk3588-orangepi-5-plus.dts forces dr_mode="host")
 	# - avoids Orange Pi 5 Plus GPIO conflicts (e.g. GPIO3_B7 is GMAC1 PHY reset on D-3588)
-	./scripts/config \
-		--set-str CONFIG_DEFAULT_DEVICE_TREE "rk3588-evb" \
-		--disable CONFIG_SARADC_ROCKCHIP \
-		--enable CONFIG_SARADC_ROCKCHIP_V2 \
-		--enable CONFIG_DM_KEY \
-		--enable CONFIG_ADC_KEY \
-		--enable CONFIG_USB_GADGET \
-		--enable CONFIG_USB_GADGET_DOWNLOAD \
-		--enable CONFIG_USB_DWC3 \
-		--enable CONFIG_USB_DWC3_GADGET \
-		--enable CONFIG_USB_DWC3_GENERIC \
-		--set-str CONFIG_USB_GADGET_MANUFACTURER "Rockchip" \
-		--set-val CONFIG_USB_GADGET_VENDOR_NUM 0x2207 \
-		--set-val CONFIG_USB_GADGET_PRODUCT_NUM 0x350a
+	set_uboot_cfg CONFIG_DEFAULT_DEVICE_TREE 'CONFIG_DEFAULT_DEVICE_TREE="rk3588-evb"'
+	set_uboot_cfg CONFIG_SARADC_ROCKCHIP '# CONFIG_SARADC_ROCKCHIP is not set'
+	set_uboot_cfg CONFIG_SARADC_ROCKCHIP_V2 'CONFIG_SARADC_ROCKCHIP_V2=y'
+	set_uboot_cfg CONFIG_DM_KEY 'CONFIG_DM_KEY=y'
+	set_uboot_cfg CONFIG_ADC_KEY 'CONFIG_ADC_KEY=y'
+	set_uboot_cfg CONFIG_USB_GADGET 'CONFIG_USB_GADGET=y'
+	set_uboot_cfg CONFIG_USB_GADGET_DOWNLOAD 'CONFIG_USB_GADGET_DOWNLOAD=y'
+	set_uboot_cfg CONFIG_USB_DWC3 'CONFIG_USB_DWC3=y'
+	set_uboot_cfg CONFIG_USB_DWC3_GADGET 'CONFIG_USB_DWC3_GADGET=y'
+	set_uboot_cfg CONFIG_USB_DWC3_GENERIC 'CONFIG_USB_DWC3_GENERIC=y'
+	set_uboot_cfg CONFIG_USB_GADGET_MANUFACTURER 'CONFIG_USB_GADGET_MANUFACTURER="Rockchip"'
+	set_uboot_cfg CONFIG_USB_GADGET_VENDOR_NUM 'CONFIG_USB_GADGET_VENDOR_NUM=0x2207'
+	set_uboot_cfg CONFIG_USB_GADGET_PRODUCT_NUM 'CONFIG_USB_GADGET_PRODUCT_NUM=0x350a'
 
 	make olddefconfig || exit_with_error "Failed to update Vendor U-Boot .config with olddefconfig"
+	grep -q '^CONFIG_DEFAULT_DEVICE_TREE="rk3588-evb"$' .config || exit_with_error "CONFIG_DEFAULT_DEVICE_TREE did not stick after olddefconfig"
 }
 
 function image_specific_armbian_env_ready__install_lz_dtb() {
