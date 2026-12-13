@@ -2,14 +2,48 @@ name: Build Armbian for Orange Pi 5 Plus
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Image variant to build (server=CLI无桌面, gnome=完整桌面, both=两个都编)'
+        required: true
+        default: 'server'
+        type: choice
+        options:
+          - server
+          - gnome
+          - both
 
 jobs:
-  build:
+  build-server:
+    if: ${{ inputs.variant == 'server' || inputs.variant == 'both' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Build image and publish release
+      - name: Build CLI server image and publish release
+        uses: armbian/build@main
+        with:
+          armbian_token: ${{ secrets.GITHUB_TOKEN }}
+          armbian_target: build
+          armbian_branch: main
+          armbian_board: orangepi5-plus
+          armbian_kernel_branch: current
+          armbian_release: trixie
+          armbian_ui: server
+          armbian_config_name: opi5plus
+          armbian_extensions: radxa-aic8800,custom-lz-dtb
+          armbian_compress: 'sha,img,xz'
+          armbian_runner_clean: 'yes'
+          armbian_release_tag: opi5plus-trixie-server-6.18.67
+          armbian_release_title: Orange Pi 5 Plus · Trixie Server CLI · Linux 6.18.67
+
+  build-gnome:
+    if: ${{ inputs.variant == 'gnome' || inputs.variant == 'both' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Build GNOME desktop image and publish release
         uses: armbian/build@main
         with:
           armbian_token: ${{ secrets.GITHUB_TOKEN }}
