@@ -1,0 +1,57 @@
+/dts-v1/;
+/plugin/;
+/* D-3588, 6.18.67-current-rockchip64. Cold boot only. Use system RAM for RCB. */
+&{/} {
+    #address-cells = <2>;
+    #size-cells = <2>;
+    vdec0_mmu: iommu@fdc38700 {
+        compatible = "rockchip,rk3588-iommu", "rockchip,rk3568-iommu";
+        reg = <0 0xfdc38700 0 0x40>, <0 0xfdc38740 0 0x40>;
+        interrupt-parent = <&gic>;
+        interrupts = <0 96 4 0>;
+        clocks = <&cru 385>, <&cru 384>;
+        clock-names = "aclk", "iface";
+        power-domains = <&power 14>;
+        #iommu-cells = <0>;
+    };
+    vdec0: video-codec@fdc38000 {
+        compatible = "rockchip,rk3588-vdec";
+        reg = <0 0xfdc38100 0 0x500>, <0 0xfdc38000 0 0x100>, <0 0xfdc38600 0 0x100>;
+        reg-names = "function", "link", "cache";
+        interrupt-parent = <&gic>;
+        interrupts = <0 95 4 0>;
+        clocks = <&cru 385>, <&cru 384>, <&cru 386>, <&cru 388>, <&cru 387>;
+        clock-names = "axi", "ahb", "cabac", "core", "hevc_cabac";
+        assigned-clocks = <&cru 385>, <&cru 388>, <&cru 386>, <&cru 387>;
+        assigned-clock-rates = <800000000 600000000 600000000 1000000000>;
+        iommus = <&vdec0_mmu>;
+        power-domains = <&power 14>;
+        resets = <&cru 323>, <&cru 322>, <&cru 326>, <&cru 328>, <&cru 327>;
+        reset-names = "axi", "ahb", "cabac", "core", "hevc_cabac";
+    };
+    vdec1_mmu: iommu@fdc40700 {
+        compatible = "rockchip,rk3588-iommu", "rockchip,rk3568-iommu";
+        reg = <0 0xfdc40700 0 0x40>, <0 0xfdc40740 0 0x40>;
+        interrupt-parent = <&gic>;
+        interrupts = <0 96 4 0>;
+        clocks = <&cru 390>, <&cru 389>;
+        clock-names = "aclk", "iface";
+        power-domains = <&power 15>;
+        #iommu-cells = <0>;
+    };
+    vdec1: video-codec@fdc40000 {
+        compatible = "rockchip,rk3588-vdec";
+        reg = <0 0xfdc40100 0 0x500>, <0 0xfdc40000 0 0x100>, <0 0xfdc40600 0 0x100>;
+        reg-names = "function", "link", "cache";
+        interrupt-parent = <&gic>;
+        interrupts = <0 97 4 0>;
+        clocks = <&cru 390>, <&cru 389>, <&cru 391>, <&cru 393>, <&cru 392>;
+        clock-names = "axi", "ahb", "cabac", "core", "hevc_cabac";
+        assigned-clocks = <&cru 390>, <&cru 393>, <&cru 391>, <&cru 392>;
+        assigned-clock-rates = <800000000 600000000 600000000 1000000000>;
+        iommus = <&vdec1_mmu>;
+        power-domains = <&power 15>;
+        resets = <&cru 330>, <&cru 329>, <&cru 333>, <&cru 335>, <&cru 334>;
+        reset-names = "axi", "ahb", "cabac", "core", "hevc_cabac";
+    };
+};

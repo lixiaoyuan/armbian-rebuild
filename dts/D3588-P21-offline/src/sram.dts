@@ -1,0 +1,11 @@
+/dts-v1/;
+/plugin/;
+/* Add only after R1 and only during offline assembly of a new DTB. */
+&system_sram2 {
+    #address-cells = <1>;
+    #size-cells = <1>;
+    vdec0_sram: codec-sram@0 { reg = <0 0x78000>; pool; };
+    vdec1_sram: codec-sram@78000 { reg = <0x78000 0x77000>; pool; };
+};
+&vdec0 { sram = <&vdec0_sram>; };
+&vdec1 { sram = <&vdec1_sram>; };

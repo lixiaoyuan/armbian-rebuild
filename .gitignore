@@ -1,1 +1,15 @@
-﻿uboot
+uboot
+/D3588-P0/
+/D3588-*.zip
+/lineage-*.zip
+/images/waydroid/*.zip
+*.img
+*.img.xz
+*.log
+__pycache__/
+.env
+.env.*
+*.pem
+*.key
+/build/
+/dist/
