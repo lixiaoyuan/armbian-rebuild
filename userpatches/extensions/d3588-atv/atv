@@ -1,0 +1,78 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+(( EUID == 0 )) || { echo 'Use sudo atv <command>'; exit 1; }
+u=d3588-atv.service
+r=/run/d3588-atv
+user=$(getent passwd 1000 | cut -d: -f1 || :)
+a(){ runuser -u "$user" -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus WAYLAND_DISPLAY=wayland-0 "$@"; }
+android(){ timeout 5 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -- /system/bin/env PATH=/system/bin:/vendor/bin "$@"; }
+launch(){ a systemd-run --user --collect --unit="d3588-$1" -E WAYLAND_DISPLAY=wayland-0 -E XDG_SESSION_TYPE=wayland /usr/bin/waydroid "${@:2}"; }
+up(){
+  [[ -n $user && $(id -u "$user") == 1000 ]] || { echo 'Create the first regular account (UID 1000)'; return 1; }
+  [[ -f /var/lib/waydroid/waydroid.cfg && -s /etc/waydroid-extra/images/system.img && -s /etc/waydroid-extra/images/vendor.img && ! -e /etc/waydroid-extra/.d3588-pending ]] || { echo 'Run sudo atv import DIR first'; return 1; }
+  for group in video render; do
+    id -nG "$user" | tr ' ' '\n' | grep -qx "$group" || { echo "Add $user to $group and log in again"; return 1; }
+  done
+  [[ ! -e /run/user/1000/wayland-0 ]] && ! pgrep -t tty8 >/dev/null && [[ $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH) == STOPPED ]] || { echo 'Display, tty8 or Waydroid already in use'; return 1; }
+  for i in {1..15}; do grep -qsx connected /sys/class/drm/card*-HDMI-A-1/status && break; sleep 1; done
+  grep -qsx connected /sys/class/drm/card*-HDMI-A-1/status || { echo 'Connect HDMI-A-1 first'; return 1; }
+  fgconsole >"$r/vt"
+  cat /proc/sys/net/ipv4/ip_forward >"$r/forward"
+  for f in /dev/dri/renderD* /dev/video* /dev/fb* /dev/dma_heap/* /dev/{binder,hwbinder,vndbinder}; do
+    if [[ -c $f ]]; then stat -Lc '%a %t:%T %n' "$f"; fi
+  done >"$r/modes"
+  touch "$r/owned"
+  a systemctl --user start pipewire pipewire-pulse wireplumber
+  for i in {1..10}; do a pactl set-default-sink alsa_output.platform-hdmi0-sound.stereo-fallback && break; sleep 1; done
+  if [[ $(a pactl get-default-sink) != alsa_output.platform-hdmi0-sound.stereo-fallback ]]; then
+    echo 'Warning: HDMI0 is unavailable, keeping existing audio sink' >&2
+  fi
+  systemctl start waydroid-container
+  chvt 8
+  systemd-run --collect --unit=d3588-weston -p "User=$user" -p PAMName=login -p TTYPath=/dev/tty8 -p StandardInput=tty -p StandardOutput=journal -p StandardError=journal -p TimeoutStopSec=5 -E XDG_RUNTIME_DIR=/run/user/1000 -E LIBSEAT_BACKEND=logind /usr/local/bin/d3588-weston
+  for i in {1..15}; do [[ -S /run/user/1000/wayland-0 ]] && break; sleep 1; done
+  [[ -S /run/user/1000/wayland-0 ]] || return 1
+  launch session session start
+  for i in {1..105}; do
+    if [[ $(android getprop sys.boot_completed 2>/dev/null || :) == 1 ]]; then
+      launch ui show-full-ui
+      sleep 2
+      systemctl is-active --quiet d3588-weston
+      a systemctl --user is-active --quiet d3588-session
+      android getprop ro.lineage.version
+      return 0
+    fi
+    sleep 1
+  done
+  echo 'Android boot timeout'; return 1
+}
+down(){
+  [[ -f $r/owned ]] || return 0
+  set +e
+  a timeout 12 waydroid session stop
+  a timeout 8 systemctl --user stop d3588-ui d3588-session 2>/dev/null
+  systemctl stop d3588-weston 2>/dev/null
+  chvt "$(cat "$r/vt")"
+  timeout 15 systemctl stop waydroid-container
+  if [[ $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH) != STOPPED ]]; then echo 'Container did not stop; check atv log'; return 1; fi
+  if [[ ! -e /sys/class/net/waydroid0 && $(cat "$r/forward") == 0 ]]; then sysctl -q -w net.ipv4.ip_forward=0; fi
+  while read -r mode dev path; do
+    if [[ -c $path && $(stat -Lc '%t:%T' "$path") == "$dev" ]]; then chmod "$mode" "$path"; fi
+  done <"$r/modes"
+  for f in /dev/{binder,hwbinder,vndbinder}; do
+    if [[ -c $f ]] && ! grep -qF " $f" "$r/modes"; then chmod 600 "$f"; fi
+  done
+  return 0
+}
+case ${1:-} in
+  import) shift; exec python3 -I /usr/local/lib/d3588-atv/import.py "$@";;
+  start|stop|restart) systemctl "$1" "$u"; echo "ATV: $(systemctl is-active "$u")";;
+  enable|disable)
+    if [[ $1 == enable && ( ! -s /var/lib/waydroid/waydroid.cfg || -e /etc/waydroid-extra/.d3588-pending ) ]]; then echo 'Initialize Android first'; exit 1; fi
+    systemctl "$1" "$u"; echo "Boot: $(systemctl is-enabled "$u")";;
+  status) if [[ ! -s /var/lib/waydroid/waydroid.cfg ]]; then echo "Not initialized. Run sudo atv import DIR"; exit 0; fi; echo "ATV: $(systemctl is-active "$u")  Boot: $(systemctl is-enabled "$u")  VT: $(fgconsole)"; echo "Container: $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH)"; if systemctl is-active --quiet "$u"; then a waydroid status || :; android getprop ro.lineage.version; android dumpsys SurfaceFlinger | grep 'GLES:' || :; a pactl get-default-sink; fi;;
+  log) journalctl -b --no-pager -u "$u" -u d3588-weston -u waydroid-container -n 40; journalctl -b --no-pager _UID=1000 _SYSTEMD_USER_UNIT=d3588-session.service _SYSTEMD_USER_UNIT=d3588-ui.service -n 15; if [[ -f /var/lib/waydroid/waydroid.log ]]; then tail -15 /var/lib/waydroid/waydroid.log; fi;;
+  _up|_down) [[ ${RUNTIME_DIRECTORY:-} == "$r" ]] || exit 2; "${1#_}";;
+  *) echo 'Usage: sudo atv {import DIR|start|stop|restart|status|log|enable|disable}'; exit 2;;
+esac

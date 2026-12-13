@@ -1,0 +1,15 @@
+{
+  "release": "WayDroid-ATV 23.2 / Android 16 / arm64",
+  "system": {
+    "file": "lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip",
+    "url": "https://sourceforge.net/projects/waydroid-atv/files/images/system/waydroid_tv_arm64/lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip/download",
+    "sha256": "33cf3c0ac86864354a28e3b6d80d4c325fb73ec3605c31dae59fc8c36d75776b",
+    "size": 2011226112
+  },
+  "vendor": {
+    "file": "lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip",
+    "url": "https://sourceforge.net/projects/waydroid-atv/files/images/vendor/waydroid_tv_arm64/lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip/download",
+    "sha256": "e71d7b602e5c6c6a2fdd01193099afbcf3fb35028e0728fdd4bce54254e2c58e",
+    "size": 449273856
+  }
+}
