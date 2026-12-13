@@ -53,7 +53,17 @@ function post_config_uboot_target__enable_rockusb_and_ums() {
 
 &usb_host0_xhci {
 	dr_mode = "peripheral";
+	phys = <&u2phy0_otg>;
+	phy-names = "usb2-phy";
+	maximum-speed = "high-speed";
+	snps,dis_u2_susphy_quirk;
+	snps,dis_u3_susphy_quirk;
 	/delete-property/ usb-role-switch;
+	status = "okay";
+};
+
+&u2phy0_otg {
+	/delete-property/ phy-supply;
 	status = "okay";
 };
 EOF
@@ -166,6 +176,30 @@ EOF
 	mkdir -p "${SDCARD}/etc/systemd/system/multi-user.target.wants"
 	ln -sf ../rtc-hym8563-rebind.service "${SDCARD}/etc/systemd/system/multi-user.target.wants/rtc-hym8563-rebind.service"
 	display_alert "Installed HYM8563 RTC rebind service" "${BOARD}" "info"
+}
+
+function post_customize_image__patch_aic8800_sdio_clock() {
+	local hdr
+	hdr="$(find "${SDCARD}/usr/src" -maxdepth 6 -path "*/aic8800-sdio-*/SDIO/driver_fw/driver/aic8800/aic8800_bsp/aic_bsp_driver.h" 2>/dev/null | head -n 1)"
+	if [[ -z "${hdr}" || ! -f "${hdr}" ]]; then
+		display_alert "aic8800-sdio DKMS source not found, skipping SDIO clock patch" "${BOARD}" "wrn"
+		return 0
+	fi
+
+	display_alert "Patching aic8800-sdio FEATURE_SDIO_CLOCK=25MHz and FEATURE_SDIO_PHASE=0" "${hdr}" "info"
+	sed -i 's/^#define FEATURE_SDIO_CLOCK .*/#define FEATURE_SDIO_CLOCK 25000000/' "${hdr}"
+	sed -i 's/^#define FEATURE_SDIO_PHASE .*/#define FEATURE_SDIO_PHASE 0/' "${hdr}"
+
+	local pkg_dir dkms_ver kver
+	pkg_dir="$(basename "$(echo "${hdr}" | sed 's|/SDIO/driver_fw/.*||')")"
+	dkms_ver="${pkg_dir#aic8800-sdio-}"
+	kver="$(basename "$(find "${SDCARD}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1)")"
+
+	if [[ -n "${dkms_ver}" && -n "${kver}" ]]; then
+		chroot_sdcard dkms remove "aic8800-sdio/${dkms_ver}" --all || true
+		chroot_sdcard dkms install "aic8800-sdio/${dkms_ver}" -k "${kver}" || exit_with_error "Failed to rebuild aic8800-sdio DKMS" "${dkms_ver}"
+		display_alert "Rebuilt aic8800-sdio DKMS for ${kver}" "25MHz / phase=0" "info"
+	fi
 }
 
 function post_customize_image__patch_aic8800_sdio_clock() {
