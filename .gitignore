@@ -13,3 +13,6 @@ __pycache__/
 *.key
 /build/
 /dist/
+
+# Local historical snapshots only
+/archive/local/

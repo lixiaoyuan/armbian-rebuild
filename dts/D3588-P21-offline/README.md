@@ -28,6 +28,6 @@ python3 -I dts/D3588-P21-offline/build.py \
 
 本次仅执行了 `bash preflight.sh base`。它读取当前内核树和绑定状态，不开视频设备，不加载驱动，不停服务。P0 Windows 接收日志已出现 seq=300；网络日志可能丢包，每次重启须重连确认。生产机维持原树，不要用之前的 AV1 样片探测稳定性。
 
-等有能独立启动且能拔卡回退的测试介质、串口和备份后，先验证它不依赖原 eMMC，再分轮冷启动。每轮只使用一个候选，先保持 Android TV 停止，在板上运行 `bash preflight.sh R1`、`R2` 或 `A1` 对应命令。检查实际根分区、启动日志及设备绑定。脚本不是启动来源证明，也不是解码测试。先保存不播放时的基线，再从最短片开始，检查对应 IRQ、输出帧数及参考校验值。遇到 watchdog、IOMMU fault、无中断或 SSH 异常立即结束该轮，不做第二次重试。旧测试片保留在 D3588-P21-lab.zip。不要用设备号代替按驱动和 media 拓扑发现设备。
+等有能独立启动且能拔卡回退的测试介质、串口和备份后，先验证它不依赖原 eMMC，再分轮冷启动。每轮只使用一个候选，先保持 Android TV 停止，在板上运行 `bash preflight.sh R1`、`R2` 或 `A1` 对应命令。检查实际根分区、启动日志及设备绑定。脚本不是启动来源证明，也不是解码测试。先保存不播放时的基线，再从最短片开始，检查对应 IRQ、输出帧数及参考校验值。遇到 watchdog、IOMMU fault、无中断或 SSH 异常立即结束该轮，不做第二次重试。当前样片和独立 SD 版测试脚本见 [tools/linux](../../tools/linux/)，不需要旧 ZIP。不要用设备号代替按驱动和 media 拓扑发现设备。
 
 Android 仍为原 Codec2 路径。设备树不负责接入 Android Stateless Request 后端；本轮未修改容器、访问权限或 Android 镜像。此前容器 UID 可分配 Request，实际解码没有对应中断。应先通过 Linux 冷启动验证，再对 Android 后端做对照。

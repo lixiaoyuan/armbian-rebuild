@@ -1,22 +1,31 @@
-# Liontron D-3588 · Armbian 重构
+# Liontron D-3588｜Armbian 与 Android TV
 
-面向 RK3588 DXB LP4 V10，采用 `orangepi5-plus` 构建基板、Debian 13 Trixie ARM64 和厂商 U-Boot。构建目标为 Linux 6.18.67，无 GNOME、无图形登录管理器。这里的“稳定”指选用已知板级 DTB，不表示新生成的镜像已经完成整机测试。
+**从这里开始，不必按目录顺序读。** 如果这块板子已经能进入 Armbian，而且装过 Android TV，就从 [日常使用](docs/WAYDROID.md) 开始。先用 `sudo atv status` 看状态，不用重新编译、刷机或导入 Android。
 
-## 选哪个版本
+如果板子刚从卡死中恢复，先看 [失联后的检查](docs/TROUBLESHOOTING.md)，暂时不要启动 Android TV 或测试视频解码。
 
-| Actions 输入 | 构建内容 | 使用边界 |
+## 今天要做什么？
+
+| 你的目标 | 先看这里 | 看完能做什么 |
 |---|---|---|
-| `server`（默认） | CLI + Mesa、Weston、GPU 工具 | 原始 DTB，不安装 ATV 扩展 |
-| `atv` | Server + 音频、LXC、Waydroid、ATV 管理器 | 原始 DTB，先自行导入 Android，默认手动启动 |
-| `both` | 分别生成 Server 和 ATV 两个镜像 | 不含实验版 |
-| `experimental-R1` | Server + RKVDEC 双节点及 IOMMU，使用 RAM | 仅独立可恢复测试介质 |
-| `experimental-R2` | R1 再加两块 SRAM 池 | R1 稳定后单独测 |
-| `experimental-A1` | Server 原树单独补 AV1 IOMMU | 不含 R1/R2；AV1 超时根因尚未确认 |
+| 已装好，想开关 Android TV | [日常使用与首次导入](docs/WAYDROID.md) | 查状态、启停、看日志 |
+| 想重新编译或下载 Armbian | [选版本、构建和校验](docs/BUILD.md) | 找到正确的 `.img.xz`，核对校验值 |
+| 刚装好 Armbian，想确认硬件正常 | [硬件与 GPU 检查](docs/HARDWARE.md) | 检查网卡、存储、显示和 GPU，不触发视频硬解 |
+| 黑屏、没声音、卡顿或 SSH 失联 | [按症状排查](docs/TROUBLESHOOTING.md) | 先查哪条日志、何时停止测试 |
 
-在 GitHub → Actions → **D3588 Armbian** → Run workflow 选择版本。实验版是独立的预发布，**不可刷入唯一 eMMC，也不要运行时热插拔解码器 Overlay**。此前在 IOMMU 热卸载时出现过内核 Oops，AV1 测试后也出现过超时与失联。日志采集项目 D3588-P0 不在本仓库的构建、发布和安装流程中。
+**从零装电视版的顺序：** [构建时选 `atv`](docs/BUILD.md) → 用适合这块板子的方式写入并启动 Armbian → [检查基础硬件](docs/HARDWARE.md) → [首次导入两个 Android ZIP](docs/WAYDROID.md)。已经有可用系统就跳过这一整条流程。
 
-## 如何使用
+## 哪些文件要留？
 
-[构建与产物](docs/BUILD.md) 说明命名、校验及扩展选择。[Android TV 安装](docs/WAYDROID.md) 说明如何离线导入 System 和 Vendor。[硬件验收](docs/HARDWARE.md) 与 [故障处理](docs/TROUBLESHOOTING.md) 记录已知限制及验收步骤。[改动记录](CHANGELOG.md) 区分已集成的配置和未确认的功能。
+| 文件 | 用途 |
+|---|---|
+| `D3588-Trixie-…img.xz` 和 `.sha256` | GitHub 构建的 Armbian 系统镜像与校验文件。 |
+| `lineage-…-system.zip`、`lineage-…-vendor.zip` | **请保留原文件名，不解压。** 新装 ATV 时需要这两个包，Git 不带它们。 |
+| `archive/local/D3588-*.zip` | 仅本机的三个旧备份，不参与构建和导入。旧版实验记录只在部分备份里有。 |
+| `D3588-P0/` | 本机的独立日志工具，使用时看该目录的 `README.md`。不打进镜像。 |
 
-板级参数由 [opi5plus 配置](userpatches/config-opi5plus.conf) 和 [custom-lz-dtb](userpatches/extensions/custom-lz-dtb/custom-lz-dtb.sh) 提供。构建使用预编译 DTB；[板级 DTS](dts/rk3588-lz-d3588.dts) 是源码参考，修改它不会自动替换稳定二进制。实验源码、原树保护、离线复现与故障记录见 [P2.1 实验说明](dts/D3588-P21-offline/README.md)。
+## 仅在维护项目时阅读
+
+本项目针对 RK3588 DXB LP4 V10，使用 `orangepi5-plus` 构建基板、厂商 U-Boot 和 Debian 13 Trixie ARM64，内核目标 6.18.67。Server 与 ATV 使用同一份原始 DTB，不带 GNOME。想了解项目变化看 [更新记录](CHANGELOG.md)，排查显示看 [Weston 说明](userpatches/extensions/d3588-graphics/README.md)。
+
+修改设备树前先读 [板级源码说明](dts/README.md) 和 [RKVDEC / AV1 实验记录](dts/D3588-P21-offline/README.md)。**仅有一块 eMMC 时不要刷实验版，也不要热插拔解码器 Overlay。** Android 图形加速不代表视频硬解已经完成。

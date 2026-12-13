@@ -1,8 +1,61 @@
-# Android TV 16 离线导入
+# Android TV：日常使用与首次导入
 
-ATV 版预装的是运行环境，不含 Android 或 GApps。使用 [manifest.json](../userpatches/extensions/d3588-atv/manifest.json) 中两个 ARM64 ZIP 的原始文件名。来源为社区 WayDroid-ATV，摘要来自本项目先前实测副本，并非发布方签名。仅使用可信、已获授权的镜像。不需把它们加入 Git，也不要在 GitHub Release 中再次分发。构建时 APT 需要网络；导入这两个镜像本身不需要联网。
+[返回首页](../README.md) · [选镜像](BUILD.md) · [故障排查](TROUBLESHOOTING.md)
 
-首次开机先完成 Armbian 用户初始化，确认 `getent passwd 1000` 是预期的普通用户，`id 用户名` 含 `video`、`render`、`audio`，需要时加入组后重新登录。管理器使用 UID 1000 而非固定用户名，不要把其他人的账户用作电视会话。请接 HDMI-A-1，预留至少 4 GiB 导入空间及额外 Android 数据空间，空出 tty8 和 wayland-0。将两个 ZIP 放在板上同一个目录，例如 `/srv/atv`，不要解压。
+## 已经装过 Android TV
+
+在板子本地终端或 SSH 里先执行：
+
+```bash
+sudo atv status
+```
+
+`RUNNING` 表示会话正在运行；`STOPPED` 表示当前未运行，**不是要重装**。确认板子状态正常、HDMI 已接好后，需要看电视才执行 `sudo atv start`。若刚发生卡死，先看 [恢复检查](TROUBLESHOOTING.md)。
+
+| 想做什么 | 在板上执行 |
+|---|---|
+| 启动电视全屏 | `sudo atv start` |
+| 关掉电视会话，返回 Linux 控制台 | `sudo atv stop` |
+| 只重启电视会话，不重启整机 | `sudo atv restart` |
+| 查容器、GPU 和输出状态 | `sudo atv status` |
+| 看最近日志 | `sudo atv log` |
+| 启用或取消开机启动 | `sudo atv enable` 或 `sudo atv disable` |
+
+默认手动启动。先验证手动启停和重启，再考虑开机自启；新镜像的开机自启尚未实机验证。`disable` 不会停止当前会话。正常停止时管理器尝试恢复原终端、设备模式位和 IPv4 转发，音频用户服务可能仍保留。
+
+## 只有新装 ATV 镜像才需要导入
+
+新版 `atv status` 显示 `Not initialized` 时才走下面的步骤。Server 镜像默认没有 `atv` 命令；旧板手动安装的管理器也可能没有 `import` 子命令。不要用历史 ZIP 覆盖新脚本。
+
+### 在电脑上准备两个原始 ZIP
+
+| 下载 | 文件名 |
+|---|---|
+| [System](https://sourceforge.net/projects/waydroid-atv/files/images/system/waydroid_tv_arm64/) | `lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip` |
+| [Vendor](https://sourceforge.net/projects/waydroid-atv/files/images/vendor/waydroid_tv_arm64/) | `lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip` |
+
+电脑项目根目录已有这两个文件就不必重复下载。**不要改名或解压，不要用 `D3588-ATV-23.2.zip`。** 两个包来自社区 WayDroid-ATV；[清单](../userpatches/extensions/d3588-atv/manifest.json) 的 SHA-256 来自实测副本，不是发布方签名。仅使用可信且获授权的镜像，不加入 Git 或再次分发。
+
+### 在新板上检查用户和空间
+
+```bash
+getent passwd 1000
+id "$(id -nu 1000)"
+df -h /etc
+sudo mkdir -p /srv/atv
+```
+
+确认 UID 1000 是预期的普通用户，具有 `video`、`render`、`audio` 组权限。若调整用户组，重新登录后再继续。接好 HDMI-A-1，确保 tty8 和 wayland-0 空闲。除了 ZIP 本身，至少留出 4 GiB 给导入过程，另留 Android 用户数据空间。
+
+### 从电脑上传，再在板子上导入
+
+把两个 ZIP 用 SFTP 或 SCP 传到板上的 `/srv/atv/`。如果已允许 root SSH，可在电脑项目根目录的 PowerShell 中运行，按实际地址替换示例 IP：
+
+```powershell
+scp .\lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip .\lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip root@192.168.5.132:/srv/atv/
+```
+
+回到板子终端：
 
 ```bash
 sudo atv import /srv/atv
@@ -10,8 +63,10 @@ sudo atv start
 sudo atv status
 ```
 
-只想在电脑验证现有 ZIP 时，从仓库根目录执行 `python3 -I userpatches/extensions/d3588-atv/import.py --verify .`。临时目录需能存下最大 ZIP。实际导入只接受固定摘要、精确文件名、单成员 ZIP、正确大小和 CRC。导入器先在私有目录准备两份 IMG，再移到 `/etc/waydroid-extra/images`，运行 `waydroid init -i /etc/waydroid-extra/images -s GAPPS`。仅在初始化后安装 H.264/HEVC 注册覆盖层 `/var/lib/waydroid/overlay/vendor/etc/media_codecs.xml`。原来的 Android 镜像不改写。失败时不覆盖已有系统；仅在有本工具创建的 `.d3588-pending` 标记、故障已排除且容器服务停止时用 `sudo atv import --resume`。已经在用的旧板子不需要重新初始化。
+导入无需在线下载 Android。成功后在电视上完成首次设置与配对。默认选择 HDMI0。看到 `Mali-G610 … Panfrost` 代表图形加速，不代表 Android 视频硬解、Widevine 或商业流媒体认证已通过。
 
-`sudo atv stop` 关闭电视并尝试恢复原终端、节点模式位和 IPv4 转发。`restart` 重启会话，`log` 读取日志。手动验证后才考虑 `sudo atv enable`；`sudo atv disable` 只取消下次自动启动，不停止当前会话。新镜像未实测开机自启。启动时由 WirePlumber/PipeWire 选择 HDMI0；未找到时检查 `pactl list short sinks`。音频用户服务可能保留在登录会话中。Waydroid 运行时会放宽部分设备权限，不建议不可信多用户使用。
+## 导入失败时
 
-宿主机 Mesa Panfrost、Android GLES 与媒体解码是三条不同验证路径。该配置仅恢复已有 FFmpeg 解码器的注册，不提供 RK3588 VPU、Widevine 或商业流媒体认证保证。Android 首次设置、账户和遥控器配对由用户完成。
+如需单独验证电脑上的两个 ZIP，在项目根目录运行 `python -I userpatches/extensions/d3588-atv/import.py --verify .`，临时目录需能放下最大 ZIP。导入器核对摘要、单成员文件名、大小和 CRC，拒绝覆盖。它将两份 IMG 放到 `/etc/waydroid-extra/images`，离线初始化并写入 H.264/HEVC 注册覆盖层，不改原 IMG。
+
+只有本工具留下 `/etc/waydroid-extra/.d3588-pending`、已排除故障且容器停止时，才执行 `sudo atv import --resume`。不要为了重试而删除已有 Android 数据。Waydroid 运行期间会放宽部分设备权限，不适合不可信多用户环境。
