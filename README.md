@@ -52,7 +52,7 @@ sudo atv status
 | 功能 | `server` | `atv` |
 | --- | --- | --- |
 | 基础系统 | Debian 13 Trixie ARM64 命令行，无完整桌面；指定 Linux `v6.18.67`，安装内核头文件 | 同 Server |
-| 启动与设备树 | Vendor U-Boot 2017.09、RockUSB Loader 支持；默认加载稳定版 `rk3588-lz-d3588.dtb` | 同 Server |
+| 启动与设备树 | Vendor U-Boot 2017.09、RockUSB Loader 支持；默认加载 `rk3588-lz-d3588-R1.dtb`，保留原树回退 | 同 Server |
 | Wi-Fi 与蓝牙 | AIC8800 SDIO 驱动，时钟改为 25 MHz、Phase 改为 0 后重编 DKMS；蓝牙 UART 配置为 `/dev/ttyS4` | 同 Server |
 | HYM8563 RTC | 启动时若缺少 `/dev/rtc0`，服务尝试重新绑定 RTC | 同 Server |
 | GPU 驱动与检测 | Mesa Backports（26.1.6 起）、Panfrost / PanVK，预装 `mesa-utils` 和 `vulkan-tools` | 同 Server |
@@ -63,13 +63,13 @@ sudo atv status
 | H.264 / H.265 解码器注册 | 不适用 | 导入时写入 `media_codecs.xml`，注册 FFmpeg 解码器；不等于已启用 RK3588 硬解 |
 | `atv` 命令与 `d3588-atv.service` | 不安装 | 支持启停、重启、状态和日志；默认不自启，初始化后可用 `sudo atv enable` 开启、`sudo atv disable` 关闭开机自启 |
 
-### 两个版本都没有自动加入的内容
+### 两个版本的设备树和可选工具
 
 | 项目 | 当前状态 |
 | --- | --- |
 | P0 Journal 持久化、Netconsole | 两版均未接入 P0 持久化配置和板端发送程序；Windows 接收程序在电脑端运行。`atv log` 能查看日志，不代表已开启跨重启持久化。 |
-| D-3588 DTS 源码 | [稳定版 DTS](dts/rk3588-lz-d3588.dts) 已收录。构建校验并使用预编译 DTB，不从该 DTS 现场编译。 |
-| RKVDEC R1/R2、AV1 IOMMU A1 | [候选设备树](dts/D3588-P21-offline/) 已收录，仅供实验；两个正式版本均不启用。 |
+| D-3588 DTS 源码 | [完整 R1 DTS](dts/rk3588-lz-d3588-R1.dts) 与 [实测 DTB](userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb) 配套，构建使用固定二进制。 |
+| RKVDEC R1/R2、AV1 IOMMU A1 | server、atv 默认 R1；R2 和 A1 仍仅供实验。Linux 短片硬解已通过；现有 Android 16 仍为软件解码，见 [Android 实测](docs/P2.3-ANDROID16.md)。 |
 | 专用检测脚本和视频样片 | [tools/linux](tools/linux/) 已收录 `check-gpu.sh`、`check-hardware.sh`、`check-video.sh`、探测源码和样片，未自动复制到镜像。 |
 
 核对入口：[Actions 工作流](.github/workflows/build-armbian.yml) · [版本选择](tools/ci/prepare.sh) · [内核与蓝牙配置](userpatches/config-opi5plus.conf) · [板级修复](userpatches/extensions/custom-lz-dtb/) · [图形环境](userpatches/extensions/d3588-graphics/) · [ATV 安装与管理](userpatches/extensions/d3588-atv/)

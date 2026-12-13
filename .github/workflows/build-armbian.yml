@@ -42,6 +42,8 @@ jobs:
           repository: armbian/os
           path: os
           persist-credentials: false
+      - name: Install device tree compiler for R1 validation
+        run: command -v dtc || (sudo apt-get update && sudo apt-get install -y device-tree-compiler)
       - name: Test profiles, image hook, offline importer and packaging
         run: bash tools/ci/test.sh
       - name: Stage isolated patches
@@ -98,9 +100,9 @@ jobs:
             [[ $dir == *-"$GITHUB_RUN_ID."* ]]
             if gh release view "$dir" >/dev/null 2>&1; then continue; fi
             (cd "$dir" && sha256sum -c "$dir.img.xz.sha256")
-            note='Server CLI, stable board DTB.'
+            note='Server CLI, R1 RKVDEC DTB with original fallback.'
             if [[ $dir == *-ATV-* ]]; then
-              note='Waydroid is preinstalled. See README.md for Android TV ZIP upload and import.'
+              note='R1 RKVDEC DTB with original fallback. Waydroid is preinstalled. See README.md for Android TV ZIP upload and import.'
             fi
             gh release create "$dir" --target "$GITHUB_SHA" --title "$dir" --notes "$note" \
               "$dir/$dir.img.xz" "$dir/$dir.img.xz.sha256"

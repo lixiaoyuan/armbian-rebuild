@@ -1,6 +1,8 @@
 # Liontron D-3588 — Linux 6.18.67 (LTS) 设备树与 `make` 编译指南
 
-本目录中的 `rk3588-lz-d3588.dts` 针对 **Linux 6.18.67 LTS 主线内核** 适配，基于原厂 BSP 5.10 设备树与主线 7.x 适配版本整理。
+当前默认是 `rk3588-lz-d3588-R1.dts`，由实测的 `userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb` 反编译得到，无需外部 include。`bash tools/ci/test.sh` 需要 device-tree-compiler，比较重新编译后的规范化树；字符串表布局可不同。实际安装的 DTB 按 `dts/STABLE.sha256` 固定。R1 增量来源见 `D3588-P21-offline/src/R1.dts`，离线包记录的是历史实验状态。
+
+以下为旧基线源码指南，不是默认镜像的构建步骤。本目录中的 `rk3588-lz-d3588.dts` 针对 **Linux 6.18.67 LTS 主线内核** 适配，基于原厂 BSP 5.10 设备树与主线 7.x 适配版本整理。
 
 ## 相对 7.3.6 版本的 6.18.67 适配要点
 

@@ -6,7 +6,7 @@ build=$(realpath "${2:?framework checkout}")
 [[ -e $build/compile.sh && $build != "$PWD" && ! -L $build/userpatches ]]
 sha256sum -c dts/STABLE.sha256
 ext=radxa-aic8800,custom-lz-dtb,d3588-graphics
-dtb=rk3588-lz-d3588.dtb
+dtb=rk3588-lz-d3588-R1.dtb
 case "$variant" in
     server) ;;
     atv) ext+=,d3588-atv;;

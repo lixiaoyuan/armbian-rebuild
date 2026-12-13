@@ -38,7 +38,7 @@ function post_config_uboot_target__configure_vendor_uboot_loader() {
 }
 
 function image_specific_armbian_env_ready__install_lz_dtb() {
-	local dtb="rockchip/rk3588-lz-d3588.dtb"
+	local dtb="rockchip/rk3588-lz-d3588-R1.dtb"
 	# Only the disposable CI checkout receives a candidate selector.
 	if [[ -f ${EXTENSION_DIR}/candidate.name ]]; then
 		local candidate
@@ -48,7 +48,6 @@ function image_specific_armbian_env_ready__install_lz_dtb() {
 				dtb="rockchip/$candidate" ;;
 			*) exit_with_error 'Invalid D3588 candidate' "$candidate"; return 1 ;;
 		esac
-		install -m0644 "${EXTENSION_DIR}/rk3588-lz-d3588.dtb" "${SDCARD}/boot/dtb/rockchip/rk3588-lz-d3588.dtb" || exit_with_error 'Cannot stage stable DTB'
 	fi
 	local source_dtb="${EXTENSION_DIR}/${dtb##*/}"
 	local boot_dir="${SDCARD}/boot"
@@ -58,6 +57,7 @@ function image_specific_armbian_env_ready__install_lz_dtb() {
 	[[ -d "${boot_dir}/dtb/rockchip" ]] || exit_with_error "Rockchip DTB directory is missing" "${boot_dir}/dtb/rockchip"
 	[[ -f "${boot_env}" ]] || exit_with_error "Armbian boot environment is missing" "${boot_env}"
 
+	install -m0644 "${EXTENSION_DIR}/rk3588-lz-d3588.dtb" "${boot_dir}/dtb/rockchip/rk3588-lz-d3588.dtb" || exit_with_error 'Cannot stage fallback DTB'
 	install -m 0644 -- "${source_dtb}" "${boot_dir}/dtb/${dtb}" || exit_with_error "Could not install custom DTB" "${dtb}"
 	sed -i '/^fdtfile=/d' "${boot_env}" || exit_with_error "Could not update boot environment" "${boot_env}"
 	printf 'fdtfile=%s\n' "${dtb}" >> "${boot_env}" || exit_with_error "Could not select custom DTB" "${boot_env}"
