@@ -73,14 +73,15 @@ EOF
 
 function post_install_kernel_debs__zzz_patch_aic8800_sdio_clock() {
 	local hdr
-	hdr="$(find "${SDCARD}/usr/src" -maxdepth 6 -path "*/aic8800-sdio-*/SDIO/driver_fw/driver/aic8800/aic8800_bsp/aic_bsp_driver.h" 2>/dev/null | head -n 1)"
+	hdr="$(find "${SDCARD}/usr/src" -maxdepth 8 -path "*/aic8800-sdio-*/SDIO/driver_fw/driver/aic8800/aic8800_bsp/aic_bsp_driver.h" 2>/dev/null | head -n 1)"
 	if [[ -z "${hdr}" || ! -f "${hdr}" ]]; then
 		exit_with_error "aic8800-sdio DKMS source not found in ${SDCARD}/usr/src" "${BOARD}"
 	fi
 
 	display_alert "Patching aic8800-sdio FEATURE_SDIO_CLOCK=25MHz and FEATURE_SDIO_PHASE=0" "${hdr}" "info"
-	sed -i 's/^#define FEATURE_SDIO_CLOCK .*/#define FEATURE_SDIO_CLOCK 25000000/' "${hdr}"
-	sed -i 's/^#define FEATURE_SDIO_PHASE .*/#define FEATURE_SDIO_PHASE 0/' "${hdr}"
+	sed -i -E 's/^#define FEATURE_SDIO_CLOCK[[:space:]].*/#define FEATURE_SDIO_CLOCK 25000000/' "${hdr}"
+	sed -i -E 's/^#define FEATURE_SDIO_PHASE[[:space:]].*/#define FEATURE_SDIO_PHASE 0/' "${hdr}"
+	grep -q '^#define FEATURE_SDIO_CLOCK 25000000$' "${hdr}" || exit_with_error "Failed to patch FEATURE_SDIO_CLOCK in aic_bsp_driver.h" "${hdr}"
 	grep -q '^#define FEATURE_SDIO_PHASE 0$' "${hdr}" || exit_with_error "Failed to patch FEATURE_SDIO_PHASE in aic_bsp_driver.h" "${hdr}"
 
 	local pkg_dir dkms_ver kver
