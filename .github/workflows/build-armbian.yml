@@ -1,61 +1,112 @@
-name: Build Armbian for Orange Pi 5 Plus
-
+name: D3588 Armbian
+run-name: D3588 • ${{ inputs.variant }} • ${{ github.run_number }}
 on:
   workflow_dispatch:
     inputs:
       variant:
-        description: 'Image variant to build (server=CLI无桌面, gnome=完整桌面, both=两个都编)'
+        description: '选择版本（both 仅 Server + ATV；实验版仅供独立测试介质）'
         required: true
-        default: 'server'
+        default: server
         type: choice
-        options:
-          - server
-          - gnome
-          - both
-
+        options: [server, atv, both, experimental-R1, experimental-R2, experimental-A1]
+permissions:
+  contents: read
 jobs:
-  build-server:
-    if: ${{ inputs.variant == 'server' || inputs.variant == 'both' }}
-    runs-on: ubuntu-latest
+  build:
+    name: Build ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(inputs.variant == 'both' && '["server","atv"]' || format('["{0}"]', inputs.variant)) }}
+    env:
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: descriptinc/free-disk-space@1b4b157593c6801212a2ed488c205e0a810b4592
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: armbian/build
+          ref: main
+          path: build
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: armbian/os
+          path: os
+          persist-credentials: false
+      - name: Test profiles, image hook, offline importer and packaging
+        run: bash tools/ci/test.sh
+      - name: Stage isolated patches
+        id: profile
+        run: |
+          mkdir -p build/userpatches
+          rsync -a os/userpatches/ build/userpatches/
+          bash tools/ci/prepare.sh "$VARIANT" build
+          git -C build rev-parse HEAD
+          git -C os rev-parse HEAD
+      - name: Build Trixie CLI
+        working-directory: build
+        env:
+          EXTENSIONS: ${{ steps.profile.outputs.extensions }}
+        run: |
+          sudo ./compile.sh requirements
+          sudo chown -R "$USER:$(id -gn)" .
+          ./compile.sh build opi5plus BOARD=orangepi5-plus BRANCH=current RELEASE=trixie \
+            KERNEL_CONFIGURE=no BUILD_DESKTOP=no BUILD_MINIMAL=no EXPERT=yes SHARE_LOG=no \
+            ENABLE_EXTENSIONS="$EXTENSIONS" COMPRESS_OUTPUTIMAGE=sha,img,xz
+      - name: Name and verify final image
+        id: pack
+        run: bash tools/ci/package.sh "$VARIANT" build/output/images dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+  publish:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - name: Build CLI server image and publish release
-        uses: armbian/build@main
+      - uses: actions/download-artifact@v4
         with:
-          armbian_token: ${{ secrets.GITHUB_TOKEN }}
-          armbian_target: build
-          armbian_branch: main
-          armbian_board: orangepi5-plus
-          armbian_kernel_branch: current
-          armbian_release: trixie
-          armbian_ui: server
-          armbian_config_name: opi5plus
-          armbian_extensions: radxa-aic8800,custom-lz-dtb,d3588-graphics
-          armbian_compress: 'sha,img,xz'
-          armbian_runner_clean: 'yes'
-          armbian_release_tag: opi5plus-trixie-server-6.18.67
-          armbian_release_title: Orange Pi 5 Plus · Trixie Server CLI · Linux 6.18.67
-
-  build-gnome:
-    if: ${{ inputs.variant == 'gnome' || inputs.variant == 'both' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Build GNOME desktop image and publish release
-        uses: armbian/build@main
-        with:
-          armbian_token: ${{ secrets.GITHUB_TOKEN }}
-          armbian_target: build
-          armbian_branch: main
-          armbian_board: orangepi5-plus
-          armbian_kernel_branch: current
-          armbian_release: trixie
-          armbian_ui: gnome
-          armbian_config_name: opi5plus
-          armbian_extensions: radxa-aic8800,custom-lz-dtb
-          armbian_compress: 'sha,img,xz'
-          armbian_runner_clean: 'yes'
-          armbian_release_tag: opi5plus-trixie-gnome-6.18.67
-          armbian_release_title: Orange Pi 5 Plus · Trixie GNOME · Linux 6.18.67
+          pattern: D3588-Trixie-*-${{ github.run_id }}.*
+          path: release
+      - name: Publish separate releases (lab images are pre-releases)
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dirs=(D3588-Trixie-*)
+          (( ${#dirs[@]} > 0 ))
+          for dir in "${dirs[@]}"; do
+            [[ $dir =~ ^D3588-Trixie-(Server|ATV|Experimental-(R1|R2|A1))-6\.18\.67-[a-f0-9]{8}-[0-9]+\.[0-9]+$ ]]
+            [[ $dir == *-"$GITHUB_RUN_ID."* ]]
+            if gh release view "$dir" >/dev/null 2>&1; then continue; fi
+            (cd "$dir" && sha256sum -c "$dir.img.xz.sha256")
+            flags=()
+            note='Server CLI, stable board DTB.'
+            case "$dir" in
+              *-Experimental-*) flags+=(--prerelease --latest=false); note='LAB ONLY: unverified cold boot. Do not flash your only eMMC.';;
+              *-ATV-*) note='ATV runtime only. Import Android ZIPs separately with sudo atv import DIR.';;
+            esac
+            gh release create "$dir" --target "$GITHUB_SHA" --title "$dir" --notes "$note" "${flags[@]}" \
+              "$dir/$dir.img.xz" "$dir/$dir.img.xz.sha256"
+          done
