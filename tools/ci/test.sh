@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 t=$(mktemp -d)
 trap 'rm -rf -- "$t"' EXIT
 export GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=3
-for f in userpatches/extensions/*/*.sh userpatches/extensions/d3588-atv/atv tools/ci/*.sh;do bash -n "$f";done
+for f in tools/linux/*.sh userpatches/extensions/*/*.sh userpatches/extensions/d3588-atv/atv tools/ci/*.sh;do bash -n "$f";done
 sh -n userpatches/extensions/d3588-graphics/d3588-weston
 sha256sum -c dts/STABLE.sha256
 for v in server atv experimental-R1 experimental-R2 experimental-A1; do
