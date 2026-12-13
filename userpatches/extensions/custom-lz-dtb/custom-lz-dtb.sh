@@ -178,28 +178,28 @@ EOF
 	display_alert "Installed HYM8563 RTC rebind service" "${BOARD}" "info"
 }
 
-function post_customize_image__patch_aic8800_sdio_clock() {
+function post_install_kernel_debs__zzz_patch_aic8800_sdio_clock() {
 	local hdr
 	hdr="$(find "${SDCARD}/usr/src" -maxdepth 6 -path "*/aic8800-sdio-*/SDIO/driver_fw/driver/aic8800/aic8800_bsp/aic_bsp_driver.h" 2>/dev/null | head -n 1)"
 	if [[ -z "${hdr}" || ! -f "${hdr}" ]]; then
-		display_alert "aic8800-sdio DKMS source not found, skipping SDIO clock patch" "${BOARD}" "wrn"
-		return 0
+		exit_with_error "aic8800-sdio DKMS source not found in ${SDCARD}/usr/src" "${BOARD}"
 	fi
 
 	display_alert "Patching aic8800-sdio FEATURE_SDIO_CLOCK=25MHz and FEATURE_SDIO_PHASE=0" "${hdr}" "info"
 	sed -i 's/^#define FEATURE_SDIO_CLOCK .*/#define FEATURE_SDIO_CLOCK 25000000/' "${hdr}"
 	sed -i 's/^#define FEATURE_SDIO_PHASE .*/#define FEATURE_SDIO_PHASE 0/' "${hdr}"
+	grep -q '^#define FEATURE_SDIO_PHASE 0$' "${hdr}" || exit_with_error "Failed to patch FEATURE_SDIO_PHASE in aic_bsp_driver.h" "${hdr}"
 
 	local pkg_dir dkms_ver kver
 	pkg_dir="$(basename "$(echo "${hdr}" | sed 's|/SDIO/driver_fw/.*||')")"
 	dkms_ver="${pkg_dir#aic8800-sdio-}"
 	kver="$(basename "$(find "${SDCARD}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1)")"
 
-	if [[ -n "${dkms_ver}" && -n "${kver}" ]]; then
-		chroot_sdcard dkms remove "aic8800-sdio/${dkms_ver}" --all || true
-		chroot_sdcard dkms install "aic8800-sdio/${dkms_ver}" -k "${kver}" || exit_with_error "Failed to rebuild aic8800-sdio DKMS" "${dkms_ver}"
-		display_alert "Rebuilt aic8800-sdio DKMS for ${kver}" "25MHz / phase=0" "info"
-	fi
+	[[ -n "${dkms_ver}" && -n "${kver}" ]] || exit_with_error "Could not determine aic8800-sdio dkms_ver (${dkms_ver}) or kver (${kver})"
+
+	chroot_sdcard dkms remove "aic8800-sdio/${dkms_ver}" --all || true
+	chroot_sdcard dkms install "aic8800-sdio/${dkms_ver}" -k "${kver}" || exit_with_error "Failed to rebuild aic8800-sdio DKMS" "${dkms_ver}"
+	display_alert "Rebuilt aic8800-sdio DKMS for ${kver}" "25MHz / phase=0" "info"
 }
 
 function post_customize_image__patch_aic8800_sdio_clock() {
