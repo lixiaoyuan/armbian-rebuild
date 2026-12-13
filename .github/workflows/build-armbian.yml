@@ -4,24 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: '选择版本（both 仅 Server + ATV；实验版仅供独立测试介质）'
+        description: '选择镜像版本'
         required: true
         default: server
         type: choice
-        options: [server, atv, both, experimental-R1, experimental-R2, experimental-A1]
+        options: [server, atv]
 permissions:
   contents: read
 jobs:
   build:
-    name: Build ${{ matrix.variant }}
+    name: Build ${{ inputs.variant }}
+    if: inputs.variant == 'server' || inputs.variant == 'atv'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: ${{ fromJSON(inputs.variant == 'both' && '["server","atv"]' || format('["{0}"]', inputs.variant)) }}
     env:
-      VARIANT: ${{ matrix.variant }}
+      VARIANT: ${{ inputs.variant }}
     steps:
       - uses: descriptinc/free-disk-space@1b4b157593c6801212a2ed488c205e0a810b4592
         with:
@@ -86,7 +83,7 @@ jobs:
         with:
           pattern: D3588-Trixie-*-${{ github.run_id }}.*
           path: release
-      - name: Publish separate releases (lab images are pre-releases)
+      - name: Publish image release
         working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,16 +94,14 @@ jobs:
           dirs=(D3588-Trixie-*)
           (( ${#dirs[@]} > 0 ))
           for dir in "${dirs[@]}"; do
-            [[ $dir =~ ^D3588-Trixie-(Server|ATV|Experimental-(R1|R2|A1))-6\.18\.67-[a-f0-9]{8}-[0-9]+\.[0-9]+$ ]]
+            [[ $dir =~ ^D3588-Trixie-(Server|ATV)-6\.18\.67-[a-f0-9]{8}-[0-9]+\.[0-9]+$ ]]
             [[ $dir == *-"$GITHUB_RUN_ID."* ]]
             if gh release view "$dir" >/dev/null 2>&1; then continue; fi
             (cd "$dir" && sha256sum -c "$dir.img.xz.sha256")
-            flags=()
             note='Server CLI, stable board DTB.'
-            case "$dir" in
-              *-Experimental-*) flags+=(--prerelease --latest=false); note='LAB ONLY: unverified cold boot. Do not flash your only eMMC.';;
-              *-ATV-*) note='ATV runtime only. Import Android ZIPs separately with sudo atv import DIR.';;
-            esac
-            gh release create "$dir" --target "$GITHUB_SHA" --title "$dir" --notes "$note" "${flags[@]}" \
+            if [[ $dir == *-ATV-* ]]; then
+              note='Waydroid is preinstalled. See README.md for Android TV ZIP upload and import.'
+            fi
+            gh release create "$dir" --target "$GITHUB_SHA" --title "$dir" --notes "$note" \
               "$dir/$dir.img.xz" "$dir/$dir.img.xz.sha256"
           done
