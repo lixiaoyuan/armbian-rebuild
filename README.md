@@ -47,7 +47,9 @@ sudo atv status
 
 只用 Linux 或自己搭建图形环境，选 **`server`**。要运行 Android TV，选 **`atv`**，刷机后按上面第 1～3 步导入并启动。`atv` 包含 `server` 的全部板级修复和图形环境，额外预装 Waydroid、音频和管理工具，**不内置 Android TV 16 的 system、vendor 镜像**。
 
-手动运行 `D3588 Armbian` 时，`variant` 默认是 `server`，每次只构建所选版本。构建成功后，工作流上传 `.img.xz` 和 SHA256 校验文件，并发布到 GitHub Releases。下表说明构建脚本做了什么，不代表每项都已通过实机测试。
+手动运行 `D3588 Armbian` 时，`variant` 默认是 `server`，每次只构建所选版本。构建成功后，工作流上传 `.img.xz` 和 SHA256 校验文件，并发布到 GitHub Releases。镜像按北京时间的打包日期命名，例如 `D3588-Trixie-ATV-6.18.67-20261214.img.xz`，校验文件在镜像名后加 `.sha256`。同一天的不同构建通过 Release Tag 区分。
+
+下表说明构建脚本做了什么，不代表每项都已通过实机测试。
 
 | 功能 | `server` | `atv` |
 | --- | --- | --- |

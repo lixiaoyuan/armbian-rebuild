@@ -47,6 +47,11 @@ for v in server atv experimental-R1 experimental-R2 experimental-A1; do
     fi
     printf '%s' "$v" | xz >"$build/images/Armbian_26_Orangepi5-plus_trixie_current_6.18.67.img.xz"
     bash tools/ci/package.sh "$v" "$build/images" "$build/dist"
+    artifact=$(sed -n 's/^name=//p' "$GITHUB_OUTPUT" | tail -1)
+    [[ $artifact == *-01234567-42.3 ]]
+    image=$(basename "$build/dist/"*.img.xz)
+    [[ $image =~ ^D3588-Trixie-(Server|ATV|Experimental-(R1|R2|A1))-6\.18\.67-[0-9]{8}\.img\.xz$ ]]
+    [[ -f $build/dist/$image.sha256 ]]
     (cd "$build/dist"; sha256sum -c *.sha256 >/dev/null; [[ $(xzcat *.xz) == "$v" ]])
 done
 [[ $(find "$t" -name '*.img.xz' -printf '%f\n' |sort -u |wc -l) == 5 ]]

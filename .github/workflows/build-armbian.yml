@@ -99,11 +99,16 @@ jobs:
             [[ $dir =~ ^D3588-Trixie-(Server|ATV)-6\.18\.67-[a-f0-9]{8}-[0-9]+\.[0-9]+$ ]]
             [[ $dir == *-"$GITHUB_RUN_ID."* ]]
             if gh release view "$dir" >/dev/null 2>&1; then continue; fi
-            (cd "$dir" && sha256sum -c "$dir.img.xz.sha256")
+            images=("$dir"/*.img.xz)
+            (( ${#images[@]} == 1 ))
+            image=${images[0]##*/}
+            [[ $image =~ -[0-9]{8}\.img\.xz$ ]]
+            [[ ${image%-*} == "${dir%-*-*}" ]]
+            (cd "$dir" && sha256sum -c "$image.sha256")
             note='Server CLI, R1 RKVDEC DTB with original fallback.'
             if [[ $dir == *-ATV-* ]]; then
               note='R1 RKVDEC DTB with original fallback. Waydroid is preinstalled. See README.md for Android TV ZIP upload and import.'
             fi
             gh release create "$dir" --target "$GITHUB_SHA" --title "$dir" --notes "$note" \
-              "$dir/$dir.img.xz" "$dir/$dir.img.xz.sha256"
+              "$dir/$image" "$dir/$image.sha256"
           done

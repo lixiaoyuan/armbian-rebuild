@@ -17,9 +17,12 @@ image=${files[0]}
 [[ -s $image && ! -L $image ]]
 [[ ${image##*/} =~ _6\.18\.67([_-]|\.img\.xz$) ]] || { echo "Unexpected kernel in $image" >&2; exit 1; }
 xz -t -- "$image"
-name="D3588-Trixie-${label}-6.18.67-${GITHUB_SHA:0:8}-${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+prefix="D3588-Trixie-${label}-6.18.67"
+# Keep the artifact/tag unique even when multiple builds share a date.
+artifact="$prefix-${GITHUB_SHA:0:8}-${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+name="$prefix-$(TZ=Asia/Shanghai date +%Y%m%d)"
 mkdir -- "$out"
 mv -- "$image" "$out/$name.img.xz"
 # Never publish upstream checksums referring to an obsolete basename.
 (cd "$out" && sha256sum "$name.img.xz" > "$name.img.xz.sha256" && sha256sum -c "$name.img.xz.sha256")
-echo "name=$name" >>"${GITHUB_OUTPUT:?}"
+echo "name=$artifact" >>"${GITHUB_OUTPUT:?}"
