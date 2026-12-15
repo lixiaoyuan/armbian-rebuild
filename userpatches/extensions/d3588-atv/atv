@@ -1,39 +1,108 @@
 #!/bin/bash
 set -euo pipefail
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
-(( EUID == 0 )) || { echo 'Use sudo atv <command>'; exit 1; }
+(( EUID == 0 )) || {
+  echo 'Use sudo atv <command>'
+  exit 1
+}
+
 u=d3588-atv.service
 r=/run/d3588-atv
 user=$(getent passwd 1000 | cut -d: -f1 || :)
-a(){ runuser -u "$user" -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus WAYLAND_DISPLAY=wayland-0 "$@"; }
-android(){ timeout 5 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -- /system/bin/env PATH=/system/bin:/vendor/bin "$@"; }
-launch(){ a systemd-run --user --collect --unit="d3588-$1" -E WAYLAND_DISPLAY=wayland-0 -E XDG_SESSION_TYPE=wayland /usr/bin/waydroid "${@:2}"; }
-up(){
-  [[ -n $user && $(id -u "$user") == 1000 ]] || { echo 'Create the first regular account (UID 1000)'; return 1; }
-  [[ -f /var/lib/waydroid/waydroid.cfg && -s /etc/waydroid-extra/images/system.img && -s /etc/waydroid-extra/images/vendor.img && ! -e /etc/waydroid-extra/.d3588-pending ]] || { echo 'Run sudo atv import DIR first'; return 1; }
+
+# 以 UID 1000 访问用户会话的 D-Bus、音频服务和 Wayland。
+a() {
+  runuser -u "$user" -- \
+    env XDG_RUNTIME_DIR=/run/user/1000 \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+    WAYLAND_DISPLAY=wayland-0 "$@"
+}
+
+# 限制每次容器查询的时间，避免单次调用卡住启动流程。
+android() {
+  timeout 5 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -- \
+    /system/bin/env PATH=/system/bin:/vendor/bin "$@"
+}
+
+# 首个参数区分会话和界面两个临时服务，其余参数传给 Waydroid。
+launch() {
+  a systemd-run --user --collect --unit="d3588-$1" \
+    -E WAYLAND_DISPLAY=wayland-0 -E XDG_SESSION_TYPE=wayland \
+    /usr/bin/waydroid "${@:2}"
+}
+
+# 先检查镜像和设备权限，避免抢占已有的显示或容器会话。
+up() {
+  [[ -n $user && $(id -u "$user") == 1000 ]] || {
+    echo 'Create the first regular account (UID 1000)'
+    return 1
+  }
+  [[ -f /var/lib/waydroid/waydroid.cfg &&
+    -s /etc/waydroid-extra/images/system.img &&
+    -s /etc/waydroid-extra/images/vendor.img &&
+    ! -e /etc/waydroid-extra/.d3588-pending ]] || {
+    echo 'Run sudo atv import DIR first'
+    return 1
+  }
   for group in video render; do
-    id -nG "$user" | tr ' ' '\n' | grep -qx "$group" || { echo "Add $user to $group and log in again"; return 1; }
+    id -nG "$user" | tr ' ' '\n' | grep -qx "$group" || {
+      echo "Add $user to $group and log in again"
+      return 1
+    }
   done
-  [[ ! -e /run/user/1000/wayland-0 ]] && ! pgrep -t tty8 >/dev/null && [[ $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH) == STOPPED ]] || { echo 'Display, tty8 or Waydroid already in use'; return 1; }
-  for i in {1..15}; do grep -qsx connected /sys/class/drm/card*-HDMI-A-1/status && break; sleep 1; done
-  grep -qsx connected /sys/class/drm/card*-HDMI-A-1/status || { echo 'Connect HDMI-A-1 first'; return 1; }
+  [[ ! -e /run/user/1000/wayland-0 ]] &&
+    ! pgrep -t tty8 >/dev/null &&
+    [[ $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH) == STOPPED ]] || {
+    echo 'Display, tty8 or Waydroid already in use'
+    return 1
+  }
+
+  # 开机时 HDMI 连接状态可能比服务晚几秒就绪。
+  for i in {1..15}; do
+    grep -qsx connected /sys/class/drm/card*-HDMI-A-1/status && break
+    sleep 1
+  done
+  grep -qsx connected /sys/class/drm/card*-HDMI-A-1/status || {
+    echo 'Connect HDMI-A-1 first'
+    return 1
+  }
+
+  # 保存虚拟终端、IP 转发和设备权限。快照完整后才写入 owned，允许停止钩子清理。
   fgconsole >"$r/vt"
   cat /proc/sys/net/ipv4/ip_forward >"$r/forward"
   for f in /dev/dri/renderD* /dev/video* /dev/fb* /dev/dma_heap/* /dev/{binder,hwbinder,vndbinder}; do
-    if [[ -c $f ]]; then stat -Lc '%a %t:%T %n' "$f"; fi
+    if [[ -c $f ]]; then
+      stat -Lc '%a %t:%T %n' "$f"
+    fi
   done >"$r/modes"
   touch "$r/owned"
+
+  # HDMI 音频设备可能延迟出现，切换失败时保留当前输出。
   a systemctl --user start pipewire pipewire-pulse wireplumber
-  for i in {1..10}; do a pactl set-default-sink alsa_output.platform-hdmi0-sound.stereo-fallback && break; sleep 1; done
+  for i in {1..10}; do
+    a pactl set-default-sink alsa_output.platform-hdmi0-sound.stereo-fallback && break
+    sleep 1
+  done
   if [[ $(a pactl get-default-sink) != alsa_output.platform-hdmi0-sound.stereo-fallback ]]; then
     echo 'Warning: HDMI0 is unavailable, keeping existing audio sink' >&2
   fi
+
+  # 让 Weston 通过 logind 在 tty8 获取显示设备，等套接字就绪后再启动会话。
   systemctl start waydroid-container
   chvt 8
-  systemd-run --collect --unit=d3588-weston -p "User=$user" -p PAMName=login -p TTYPath=/dev/tty8 -p StandardInput=tty -p StandardOutput=journal -p StandardError=journal -p TimeoutStopSec=5 -E XDG_RUNTIME_DIR=/run/user/1000 -E LIBSEAT_BACKEND=logind /usr/local/bin/d3588-weston
-  for i in {1..15}; do [[ -S /run/user/1000/wayland-0 ]] && break; sleep 1; done
+  systemd-run --collect --unit=d3588-weston \
+    -p "User=$user" -p PAMName=login -p TTYPath=/dev/tty8 \
+    -p StandardInput=tty -p StandardOutput=journal -p StandardError=journal \
+    -p TimeoutStopSec=5 -E XDG_RUNTIME_DIR=/run/user/1000 -E LIBSEAT_BACKEND=logind \
+    /usr/local/bin/d3588-weston
+  for i in {1..15}; do
+    [[ -S /run/user/1000/wayland-0 ]] && break
+    sleep 1
+  done
   [[ -S /run/user/1000/wayland-0 ]] || return 1
   launch session session start
+
+  # 等 Android 完成引导后再请求全屏界面。
   for i in {1..105}; do
     if [[ $(android getprop sys.boot_completed 2>/dev/null || :) == 1 ]]; then
       launch ui show-full-ui
@@ -45,34 +114,94 @@ up(){
     fi
     sleep 1
   done
-  echo 'Android boot timeout'; return 1
+  echo 'Android boot timeout'
+  return 1
 }
-down(){
+
+# 启动失败也会触发 ExecStopPost。未接管资源时直接返回。
+down() {
   [[ -f $r/owned ]] || return 0
+
+  # 部分服务可能尚未启动，单项清理失败时继续处理其余资源。
   set +e
   a timeout 12 waydroid session stop
   a timeout 8 systemctl --user stop d3588-ui d3588-session 2>/dev/null
   systemctl stop d3588-weston 2>/dev/null
   chvt "$(cat "$r/vt")"
   timeout 15 systemctl stop waydroid-container
-  if [[ $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH) != STOPPED ]]; then echo 'Container did not stop; check atv log'; return 1; fi
-  if [[ ! -e /sys/class/net/waydroid0 && $(cat "$r/forward") == 0 ]]; then sysctl -q -w net.ipv4.ip_forward=0; fi
+
+  # 容器未停止时，暂不恢复网络设置和设备权限。
+  if [[ $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH) != STOPPED ]]; then
+    echo 'Container did not stop; check atv log'
+    return 1
+  fi
+  if [[ ! -e /sys/class/net/waydroid0 && $(cat "$r/forward") == 0 ]]; then
+    sysctl -q -w net.ipv4.ip_forward=0
+  fi
+
+  # 路径可能被新设备复用，主次设备号一致时才恢复原权限。
   while read -r mode dev path; do
-    if [[ -c $path && $(stat -Lc '%t:%T' "$path") == "$dev" ]]; then chmod "$mode" "$path"; fi
+    if [[ -c $path && $(stat -Lc '%t:%T' "$path") == "$dev" ]]; then
+      chmod "$mode" "$path"
+    fi
   done <"$r/modes"
+
+  # 启动前未记录的 Binder 节点仅允许属主读写。
   for f in /dev/{binder,hwbinder,vndbinder}; do
-    if [[ -c $f ]] && ! grep -qF " $f" "$r/modes"; then chmod 600 "$f"; fi
+    if [[ -c $f ]] && ! grep -qF " $f" "$r/modes"; then
+      chmod 600 "$f"
+    fi
   done
   return 0
 }
+
+# _up 和 _down 供 systemd 在运行目录就绪后调用。
 case ${1:-} in
-  import) shift; exec python3 -I /usr/local/lib/d3588-atv/import.py "$@";;
-  start|stop|restart) systemctl "$1" "$u"; echo "ATV: $(systemctl is-active "$u")";;
+  import)
+    shift
+    exec python3 -I /usr/local/lib/d3588-atv/import.py "$@"
+    ;;
+  start|stop|restart)
+    systemctl "$1" "$u"
+    echo "ATV: $(systemctl is-active "$u")"
+    ;;
   enable|disable)
-    if [[ $1 == enable && ( ! -s /var/lib/waydroid/waydroid.cfg || -e /etc/waydroid-extra/.d3588-pending ) ]]; then echo 'Initialize Android first'; exit 1; fi
-    systemctl "$1" "$u"; echo "Boot: $(systemctl is-enabled "$u")";;
-  status) if [[ ! -s /var/lib/waydroid/waydroid.cfg ]]; then echo "Not initialized. Run sudo atv import DIR"; exit 0; fi; echo "ATV: $(systemctl is-active "$u")  Boot: $(systemctl is-enabled "$u")  VT: $(fgconsole)"; echo "Container: $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH)"; if systemctl is-active --quiet "$u"; then a waydroid status || :; android getprop ro.lineage.version; android dumpsys SurfaceFlinger | grep 'GLES:' || :; a pactl get-default-sink; fi;;
-  log) journalctl -b --no-pager -u "$u" -u d3588-weston -u waydroid-container -n 40; journalctl -b --no-pager _UID=1000 _SYSTEMD_USER_UNIT=d3588-session.service _SYSTEMD_USER_UNIT=d3588-ui.service -n 15; if [[ -f /var/lib/waydroid/waydroid.log ]]; then tail -15 /var/lib/waydroid/waydroid.log; fi;;
-  _up|_down) [[ ${RUNTIME_DIRECTORY:-} == "$r" ]] || exit 2; "${1#_}";;
-  *) echo 'Usage: sudo atv {import DIR|start|stop|restart|status|log|enable|disable}'; exit 2;;
+    if [[ $1 == enable &&
+      ( ! -s /var/lib/waydroid/waydroid.cfg || -e /etc/waydroid-extra/.d3588-pending ) ]]; then
+      echo 'Initialize Android first'
+      exit 1
+    fi
+    systemctl "$1" "$u"
+    echo "Boot: $(systemctl is-enabled "$u")"
+    ;;
+  status)
+    if [[ ! -s /var/lib/waydroid/waydroid.cfg ]]; then
+      echo "Not initialized. Run sudo atv import DIR"
+      exit 0
+    fi
+    echo "ATV: $(systemctl is-active "$u")  Boot: $(systemctl is-enabled "$u")  VT: $(fgconsole)"
+    echo "Container: $(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH)"
+    if systemctl is-active --quiet "$u"; then
+      a waydroid status || :
+      android getprop ro.lineage.version
+      android dumpsys SurfaceFlinger | grep 'GLES:' || :
+      a pactl get-default-sink
+    fi
+    ;;
+  log)
+    journalctl -b --no-pager -u "$u" -u d3588-weston -u waydroid-container -n 40
+    journalctl -b --no-pager _UID=1000 \
+      _SYSTEMD_USER_UNIT=d3588-session.service _SYSTEMD_USER_UNIT=d3588-ui.service -n 15
+    if [[ -f /var/lib/waydroid/waydroid.log ]]; then
+      tail -15 /var/lib/waydroid/waydroid.log
+    fi
+    ;;
+  _up|_down)
+    [[ ${RUNTIME_DIRECTORY:-} == "$r" ]] || exit 2
+    "${1#_}"
+    ;;
+  *)
+    echo 'Usage: sudo atv {import DIR|start|stop|restart|status|log|enable|disable}'
+    exit 2
+    ;;
 esac

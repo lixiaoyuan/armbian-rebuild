@@ -1,9 +1,12 @@
 #!/bin/sh
 set -eu
-# card numbers may change across boots. Use the display controller, not Panthor.
+
+# DRM 卡号可能随启动顺序变化。按设备路径选择显示控制器，避开 Panthor 渲染节点。
 dev=$(readlink -e /dev/dri/by-path/platform-display-subsystem-card) || {
     echo 'Rockchip DRM display controller not found' >&2
     exit 1
 }
+
+# Weston 需要卡名，套接字名称与 ATV 用户会话保持一致。
 exec /usr/bin/weston --config=/etc/xdg/weston/waydroid.ini \
     --drm-device="${dev##*/}" --renderer=gl --socket=wayland-0 "$@"
