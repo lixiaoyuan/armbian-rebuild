@@ -1,8 +1,10 @@
 # Liontron D-3588 — Linux 6.18.67 (LTS) 设备树与 `make` 编译指南
 
-当前默认是 `rk3588-lz-d3588-R1.dts`，由实测的 `userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb` 反编译得到，无需外部 include。`bash tools/ci/test.sh` 需要 device-tree-compiler，比较重新编译后的规范化树；字符串表布局可不同。实际安装的 DTB 按 `dts/STABLE.sha256` 固定。
+`rk3588-lz-d3588.dts` 是 **Linux 6.18.67 LTS** 的板级源码，已合入 R1 的双 RKVDEC 和两个 IOMMU 节点。两个 IOMMU 共用中断 96，RCB 使用系统内存。
 
-以下为旧基线源码指南，不是默认镜像的构建步骤。本目录中的 `rk3588-lz-d3588.dts` 针对 **Linux 6.18.67 LTS 主线内核** 适配，基于原厂 BSP 5.10 设备树与主线 7.x 适配版本整理。
+镜像默认安装并启用实测的 `rk3588-lz-d3588-R1.dtb`，同时保留 `rk3588-lz-d3588.dtb` 供回退。两份二进制和板级源码的校验值见 `dts/STABLE.sha256`。下文编译出的同名 `rk3588-lz-d3588.dtb` 已包含 R1，请勿覆盖回退文件。
+
+`bash tools/ci/test.sh` 使用 `device-tree-compiler` 中的 `dtc` 和 `fdtoverlay`，将源码中的 `&{/}` 块应用到回退 DTB，再与实测 R1 比较排序后的设备树。该离线检查只覆盖 R1 增量，完整编译需要以下内核源码。
 
 ## 相对 7.3.6 版本的 6.18.67 适配要点
 

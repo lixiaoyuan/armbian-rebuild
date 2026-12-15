@@ -10,7 +10,14 @@ sh -n userpatches/extensions/d3588-graphics/d3588-weston
 bash tools/ci/test-r1.sh
 sha256sum -c dts/STABLE.sha256
 r1=rk3588-lz-d3588-R1
-dtc -qq -I dts -O dtb -o "$t/rebuilt.dtb" "dts/$r1.dts"
+# Replay the board's R1 root block on the pinned base without a kernel checkout.
+{
+    printf '%s\n' '/dts-v1/;' '/plugin/;'
+    sed -n '/^&{\/} {$/,/^};$/p' dts/rk3588-lz-d3588.dts
+} > "$t/r1.dts"
+dtc -@ -qq -I dts -O dtb -o "$t/r1.dtbo" "$t/r1.dts"
+fdtoverlay -i userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588.dtb \
+    -o "$t/rebuilt.dtb" "$t/r1.dtbo"
 dtc -qq -s -I dtb -O dts -o "$t/rebuilt.dts" "$t/rebuilt.dtb"
 dtc -qq -s -I dtb -O dts -o "$t/shipped.dts" "userpatches/extensions/custom-lz-dtb/$r1.dtb"
 cmp "$t/rebuilt.dts" "$t/shipped.dts"

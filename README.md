@@ -72,7 +72,7 @@ sudo atv status
 | 项目 | 当前状态 |
 | --- | --- |
 | P0 Journal 持久化、Netconsole | 两版均未接入 P0 持久化配置和板端发送程序；Windows 接收程序在电脑端运行。`atv log` 能查看日志，不代表已开启跨重启持久化。 |
-| D-3588 DTS 源码 | [完整 R1 DTS](dts/rk3588-lz-d3588-R1.dts) 与 [实测 DTB](userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb) 配套，构建使用固定二进制。 |
+| D-3588 DTS 源码 | [R1 板级 DTS](dts/rk3588-lz-d3588.dts) 与 [实测 DTB](userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb) 配套，构建使用固定二进制。 |
 | RKVDEC R1/R2、AV1 IOMMU A1 | server、atv 默认 R1；R2 和 A1 仍仅供实验。Linux 短片硬解已通过；现有 Android 16 仍为软件解码，见 [Android 实测](docs/P2.3-ANDROID16.md)。 |
 | 专用检测脚本和视频样片 | [tools/linux](tools/linux/) 已收录 `check-gpu.sh`、`check-hardware.sh`、`check-video.sh`、探测源码和样片，未自动复制到镜像。 |
 
