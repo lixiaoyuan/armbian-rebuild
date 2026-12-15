@@ -16,7 +16,7 @@ systemctl --failed --no-pager
 
 断电可能丢失最后几秒或更长时间的日志，空记录不能证明没有故障。本地若有单独的 `D3588-P0` 工具，可按其 README 核对相应时间段的接收日志；新构建的镜像不自动安装它。
 
-此前热卸载 RKVDEC 时在 `rk_iommu_release_device` 出现过内核 Oops；另一次 AV1 超时后整机失联，根因未确认。不要在唯一 eMMC 刷实验 DTB，也不要用 ConfigFS 反复加载卸载。出现 watchdog、IOMMU fault、无硬件中断或 SSH 失联就结束本轮，详见 [实验记录](../dts/D3588-P21-offline/README.md)。
+此前热卸载 RKVDEC 时在 `rk_iommu_release_device` 出现过内核 Oops；另一次 AV1 超时后整机失联，根因未确认。不要在唯一 eMMC 刷实验 DTB，也不要用 ConfigFS 反复加载卸载。出现 watchdog、IOMMU fault、无硬件中断或 SSH 失联就结束本轮。
 
 ## `atv` 找不到或无法导入
 

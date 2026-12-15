@@ -35,4 +35,4 @@ cat /proc/asound/cards
 
 项目保留厂商 U-Boot 和 RockUSB、RTC HYM8563 重绑定、AIC8800 SDIO 25 MHz / phase 0 以及蓝牙 UART 配置。板级 DTS 旧注释里的 AP6212 不是当前构建选择，具体以驱动绑定为准。无线、蓝牙、遥控器和实际听音要分别验收。
 
-**只有一块 eMMC 时，不要运行视频硬解实验。** 先看 [独立介质与历史故障](../dts/D3588-P21-offline/README.md)。`tools/linux/check-video.sh` 需要独立 SD 根分区、明确的实验模式及 `--isolated-lab`；根分区在 SD 不代表启动固件也在 SD。需要 GStreamer 1.26 tools、base、good、bad 及 v4l2codecs。R1/R2 仅测 AVC、HEVC、VP9；A1 仅测 AV1。脚本核对合成样片、输出字节数及 MD5，硬件中断增量仍需人工核对。`request-probe.c` 只探测 Android ARM64 接口。
+**只有一块 eMMC 时，不要运行视频硬解实验。** `tools/linux/check-video.sh` 需要独立 SD 根分区、明确的实验模式及 `--isolated-lab`；根分区在 SD 不代表启动固件也在 SD。需要 GStreamer 1.26 tools、base、good、bad 及 v4l2codecs。R1/R2 仅测 AVC、HEVC、VP9；A1 仅测 AV1。脚本核对合成样片、输出字节数及 MD5，硬件中断增量仍需人工核对。`request-probe.c` 只探测 Android ARM64 接口。

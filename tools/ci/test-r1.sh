@@ -10,7 +10,7 @@ printf 'rootdev=UUID=test\nfdtfile=rockchip/%s\nverbosity=1\n' "$base" > "$t/env
 stage kit
 cmp "$t/env" "$t/kit/armbianEnv.base"
 sed 's/d3588.dtb/d3588-R1.dtb/' "$t/env" | cmp - "$t/kit/armbianEnv.R1"
-cmp "$t/kit/rk3588-lz-d3588-R1.dtb" dts/D3588-P21-offline/candidates/*-R1.dtb
+cmp "$t/kit/rk3588-lz-d3588-R1.dtb" userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb
 reject stage kit
 echo overlays=test >> "$t/env"; reject stage overlay
 cp "$t/kit/armbianEnv.base" "$t/env"; echo fdtfile=bad >> "$t/env"; reject stage duplicate

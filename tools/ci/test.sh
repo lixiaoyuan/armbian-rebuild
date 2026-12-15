@@ -14,7 +14,7 @@ dtc -qq -I dts -O dtb -o "$t/rebuilt.dtb" "dts/$r1.dts"
 dtc -qq -s -I dtb -O dts -o "$t/rebuilt.dts" "$t/rebuilt.dtb"
 dtc -qq -s -I dtb -O dts -o "$t/shipped.dts" "userpatches/extensions/custom-lz-dtb/$r1.dtb"
 cmp "$t/rebuilt.dts" "$t/shipped.dts"
-for v in server atv experimental-R1 experimental-R2 experimental-A1; do
+for v in server atv; do
     build=$t/$v; mkdir -p "$build/images"; touch "$build/compile.sh"
     export GITHUB_OUTPUT=$build/outputs
     bash tools/ci/prepare.sh "$v" "$build" > /dev/null
@@ -27,8 +27,7 @@ for v in server atv experimental-R1 experimental-R2 experimental-A1; do
     source "$EXTENSION_DIR/custom-lz-dtb.sh"
     image_specific_armbian_env_ready__install_lz_dtb
     cmp userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588.dtb "$SDCARD/boot/dtb/rockchip/rk3588-lz-d3588.dtb"
-    expected=dts/D3588-P21-offline/candidates/rk3588-lz-d3588-R1.dtb
-    if [[ $v == experimental-* ]];then expected=dts/D3588-P21-offline/candidates/rk3588-lz-d3588-${v#experimental-}.dtb;fi
+    expected=userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb
     grep -Fxq "dtb=${expected##*/}" "$GITHUB_OUTPUT"
     cmp "$expected" "$SDCARD/boot/dtb/rockchip/${expected##*/}"
     [[ $(grep '^fdtfile=' "$SDCARD/boot/armbianEnv.txt") == "fdtfile=rockchip/${expected##*/}" ]]
@@ -50,11 +49,11 @@ for v in server atv experimental-R1 experimental-R2 experimental-A1; do
     artifact=$(sed -n 's/^name=//p' "$GITHUB_OUTPUT" | tail -1)
     [[ $artifact == *-01234567-42.3 ]]
     image=$(basename "$build/dist/"*.img.xz)
-    [[ $image =~ ^D3588-Trixie-(Server|ATV|Experimental-(R1|R2|A1))-6\.18\.67-[0-9]{8}\.img\.xz$ ]]
+    [[ $image =~ ^D3588-Trixie-(Server|ATV)-6\.18\.67-[0-9]{8}\.img\.xz$ ]]
     [[ -f $build/dist/$image.sha256 ]]
     (cd "$build/dist"; sha256sum -c *.sha256 >/dev/null; [[ $(xzcat *.xz) == "$v" ]])
 done
-[[ $(find "$t" -name '*.img.xz' -printf '%f\n' |sort -u |wc -l) == 5 ]]
+[[ $(find "$t" -name '*.img.xz' -printf '%f\n' |sort -u |wc -l) == 2 ]]
 if bash tools/ci/prepare.sh bad "$build" >/dev/null 2>&1; then exit 1;fi
 if bash tools/ci/package.sh atv "$build/images" "$t/empty" 2>/dev/null; then exit 1; fi
 python3 -I tools/ci/test-import.py

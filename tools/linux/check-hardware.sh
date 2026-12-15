@@ -13,4 +13,4 @@ done
 for f in /sys/class/drm/*/status; do echo "$f: $(cat "$f")"; done
 cat /proc/asound/cards
 systemctl --failed --no-pager
-bash "$(dirname "$0")/../../dts/D3588-P21-offline/preflight.sh" "${1:-base}"
+bash "$(dirname "$0")/preflight.sh" "${1:-base}"

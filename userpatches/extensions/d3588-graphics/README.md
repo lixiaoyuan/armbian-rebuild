@@ -4,7 +4,7 @@
 
 ## 构建
 
-在 GitHub Actions 中手动运行 `D3588 Armbian`。Server、ATV 和独立实验版均加载此扩展。项目以 `orangepi5-plus` 为构建基板，D-3588 设备树由 `custom-lz-dtb` 提供。
+在 GitHub Actions 中手动运行 `D3588 Armbian`。Server 和 ATV 均加载此扩展。项目以 `orangepi5-plus` 为构建基板，D-3588 设备树由 `custom-lz-dtb` 提供。
 
 扩展在目标根文件系统中安装 Weston、Mesa、EGL、GBM、OpenGL ES 和 Vulkan 检测工具。Mesa 组件统一从 `trixie-backports` 选取，以实测的 26.1.6 为版本基线，不锁死补丁版本。若构建环境缺少 Backports，安装脚本会临时添加 Debian 签名源，退出时删除该临时配置。实际版本以构建日志为准。
 

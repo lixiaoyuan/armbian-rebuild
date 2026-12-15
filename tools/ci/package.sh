@@ -6,7 +6,6 @@ out=${3:?new package dir}
 case "$variant" in
     server) label=Server;;
     atv) label=ATV;;
-    experimental-R1|experimental-R2|experimental-A1) label=Experimental-${variant#experimental-};;
     *) exit 2;;
 esac
 [[ ${GITHUB_SHA:?} =~ ^[0-9a-f]{40}$ && ${GITHUB_RUN_ID:?} =~ ^[0-9]+$ && ${GITHUB_RUN_ATTEMPT:?} =~ ^[0-9]+$ ]]

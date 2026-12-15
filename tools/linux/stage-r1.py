@@ -6,7 +6,7 @@ import sys
 
 BASE = 'rk3588-lz-d3588.dtb'
 R1 = 'rk3588-lz-d3588-R1.dtb'
-LAB = Path(__file__).resolve().parents[2] / 'dts/D3588-P21-offline'
+DTB_DIR = Path(__file__).resolve().parents[2] / 'userpatches/extensions/custom-lz-dtb'
 
 
 def verified(path, digest):
@@ -20,7 +20,7 @@ def stage(env, base, out):
     if base.name != BASE:
         raise SystemExit('Expected stable DTB filename')
     verified(base, 'f891f721441327d4234427cc8383b959812a22787cda1a256888b0e6fc115b31')
-    candidate = verified(LAB / 'candidates' / R1,
+    candidate = verified(DTB_DIR / R1,
                          '128a1ef6bedfcf2edbb15df4e674922865817f1a2bd6d9c03a7c0f95bf827d12')
     original = env.read_bytes()
     key = b'fdtfile=rockchip/' + BASE.encode()

@@ -39,16 +39,6 @@ function post_config_uboot_target__configure_vendor_uboot_loader() {
 
 function image_specific_armbian_env_ready__install_lz_dtb() {
 	local dtb="rockchip/rk3588-lz-d3588-R1.dtb"
-	# Only the disposable CI checkout receives a candidate selector.
-	if [[ -f ${EXTENSION_DIR}/candidate.name ]]; then
-		local candidate
-		candidate=$(<"${EXTENSION_DIR}/candidate.name")
-		case "$candidate" in
-			rk3588-lz-d3588-R1.dtb|rk3588-lz-d3588-R2.dtb|rk3588-lz-d3588-A1.dtb)
-				dtb="rockchip/$candidate" ;;
-			*) exit_with_error 'Invalid D3588 candidate' "$candidate"; return 1 ;;
-		esac
-	fi
 	local source_dtb="${EXTENSION_DIR}/${dtb##*/}"
 	local boot_dir="${SDCARD}/boot"
 	local boot_env="${boot_dir}/armbianEnv.txt"

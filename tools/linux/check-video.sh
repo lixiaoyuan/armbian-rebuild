@@ -11,7 +11,7 @@ root=$(findmnt -no SOURCE /)
 [[ $root =~ ^/dev/mmcblk[0-9]+p[0-9]+$ ]] || { echo 'Need a separate SD card root'; exit 1; }
 part=${root##*/}
 [[ $(cat /sys/class/block/${part%p*}/device/type) == SD ]] || { echo 'Not SD'; exit 1; }
-bash ../../dts/D3588-P21-offline/preflight.sh "$mode"
+bash ./preflight.sh "$mode"
 sha256sum -c SHA256SUMS
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
 export GST_REGISTRY="$tmp/registry.bin"
