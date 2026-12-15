@@ -1,4 +1,4 @@
-"""Local D3588 build driver. Run from the project root via build-local.sh."""
+"""D3588 本地构建。阅读顺序为 main() → dispatch() → LocalBuild.build()。"""
 import argparse
 import fcntl
 import json
@@ -50,18 +50,6 @@ def write(path, data):
     os.replace(f.name, path)
 
 
-def save():
-    write(CONFIG, json.dumps(state, indent=2))
-
-
-def git(repo, *args):
-    return run('git', *args, cwd=repos[repo], read=True)
-
-
-def versions():
-    return {r: git(r, 'rev-parse', 'HEAD') for r in REPOS}
-
-
 def proxy(value):
     if value == 'env':
         return
@@ -77,226 +65,301 @@ def proxy(value):
     os.environ.update(no_proxy=no, NO_PROXY=no)
 
 
-def status():
-    print('框架:', fw, '\nOS:', repos['os'], '\n代理:', mode, '\n任务:', state.get('task', '无'))
-    for key in ('pins', 'success'):
-        print('下次构建' if key == 'pins' else '成功版本', state.get(key, '尚未记录'))
-    print('可用空间: %.1f GiB' % (shutil.disk_usage(ROOT).free / 2**30))
-    for path in (fw/'cache', fw/'output/debs', STATE/'downloads', DIST):
-        if path.is_dir():
-            du = sp.run(['du', '-sh', path], capture_output=True, text=True)
-            print(du.stdout.strip(), '（仅可读部分）' if du.returncode else '')
-    print('U-Boot Git 树:', '就绪' if marker.is_file() else '未检测到完成标记')
-    images = sorted(DIST.glob('*/*.img.xz'), key=lambda p: p.stat().st_mtime)
-    if images:
-        print('最近镜像:', images[-1])
+class LocalBuild:
+    """一次命令使用的工作区。state 持久化到磁盘，task 是其中尚未完成的任务。"""
 
+    def __init__(self, state, name):
+        self.state = state
+        self.workspace = BASE / name
+        if not self.workspace.resolve().is_relative_to(BASE.resolve()) or self.workspace.is_symlink():
+            fail('工作区路径异常')
 
-def init():
-    if 'pins' in state:
-        return
-    work.mkdir(exist_ok=True)
-    for repo in REPOS:
-        dest = repos[repo]
-        if not dest.exists():
-            tmp = Path(tempfile.mkdtemp(prefix='clone-', dir=scratch))
-            run('git', 'clone', '--depth', '1', '--branch', 'main',
-                f'https://github.com/armbian/{repo}.git', tmp)
-            tmp.rename(dest)
-    state['workspace'] = str(work.relative_to(BASE))
-    state['pins'] = versions()
-    keep(state['pins'])
-    save()
+        # 默认目录叫 armbian，旧工作区叫 build。状态文件统一使用上游仓库名 build。
+        self.framework = self.workspace / ('armbian' if self.workspace == BASE else 'build')
+        self.repos = {'build': self.framework, 'os': self.workspace / 'os'}
+        if any(path.is_symlink() for path in self.repos.values()):
+            fail('仓库目录不能是符号链接')
+        self.uboot_marker = self.framework / 'cache/git-bare/u-boot/.git/armbian-bare-tree-done-oras'
+        self.scratch = STATE / 'scratch'
+        self.scratch.mkdir(exist_ok=True)
 
+    def save(self):
+        write(CONFIG, json.dumps(self.state, indent=2))
 
-def keep(pins):
-    # Keep detached commits reachable even after fetch and git gc.
-    for repo, sha in pins.items():
-        git(repo, 'update-ref', 'refs/d3588/'+sha, sha)
+    def start(self, variant):
+        sha = run('git', 'rev-parse', 'HEAD', read=True)
+        task = dict(variant=variant, id=str(time.time_ns()), sha=sha, phase='prepare')
+        self.state['task'] = task
+        self.save()
+        self.build(task)
 
+    def build(self, task):
+        self.init_repositories()
+        self.checkout_pinned_versions()
 
-def checkout():
-    for repo in REPOS:
-        if git(repo, 'status', '--porcelain', '--untracked-files=no'):
-            fail(f'{repo} 有本地修改，先备份并处理后再试')
-        pin = state['pins'][repo]
-        if git(repo, 'rev-parse', 'HEAD') != pin:
-            git(repo, 'checkout', '--detach', pin)
+        # phase 记录下一步。每步成功后才保存，连续的 if 让新任务能一次跑完。
+        if task['phase'] == 'prepare':
+            task['extensions'] = self.prepare_build(task['variant'])
+            task['phase'] = 'compile'
+            self.save()
 
+        if task['phase'] == 'compile':
+            self.compile_image(task['extensions'])
+            task['phase'] = 'package'
+            self.save()
 
-def fetch(kind):
-    if kind == 'uboot' and marker.is_file():
-        print('U-Boot Git 树已就绪，跳过下载')
-        return
-    run(sys.executable, '-I', 'tools/local/gitball.py', kind, fw, STATE/'downloads')
+        if task['phase'] != 'package':
+            fail(f"未知构建阶段：{task['phase']}")
+        output = self.package_image(task)
+        self.finish_build(task, output)
 
+    def prepare_build(self, variant):
+        """复用 CI 的配置脚本，先在临时目录生成补丁，再替换工作区配置。"""
+        if not self.state.get('ready'):
+            run('sudo', './compile.sh', 'requirements', cwd=self.framework)
+            self.state['ready'] = True
+            self.save()
+        run('bash', 'tools/ci/test.sh')
+        staging_dir = Path(tempfile.mkdtemp(prefix='stage-', dir=self.scratch))
+        (staging_dir/'compile.sh').touch()
+        patches = staging_dir/'userpatches'
+        run('rsync', '-a', str(self.repos['os']/'userpatches')+'/', str(patches)+'/')
+        profile = staging_dir/'profile.txt'
+        run('bash', 'tools/ci/prepare.sh', variant, staging_dir,
+            env=dict(os.environ, GITHUB_OUTPUT=str(profile)))
+        extensions = next(
+            line.removeprefix('extensions=')
+            for line in profile.read_text().splitlines() if line.startswith('extensions=')
+        )
+        self.install_patches(patches, staging_dir)
+        return extensions
 
-def stage(task):
-    run('bash', 'tools/ci/test.sh')
-    tmp = Path(tempfile.mkdtemp(prefix='stage-', dir=scratch))
-    (tmp/'compile.sh').touch()
-    patches = tmp/'userpatches'
-    run('rsync', '-a', str(repos['os']/'userpatches')+'/', str(patches)+'/')
-    profile = tmp/'profile.txt'
-    run('bash', 'tools/ci/prepare.sh', task['variant'], tmp,
-        env=dict(os.environ, GITHUB_OUTPUT=str(profile)))
-    ext = next(x.split('=', 1)[1] for x in profile.read_text().splitlines() if x.startswith('extensions='))
-    images = fw/'output/images'
-    if images.is_symlink() or (fw/'userpatches').is_symlink():
-        fail('拒绝替换符号链接')
-    if images.exists() and any(images.iterdir()):
-        backup = STATE/'previous-images'/str(time.time_ns())
-        backup.parent.mkdir(exist_ok=True)
-        images.rename(backup)
-    images.mkdir(parents=True, exist_ok=True)
-    if (fw/'userpatches').exists():
-        original = STATE/'original-userpatches'
-        (fw/'userpatches').rename(tmp/'previous' if original.exists() else original)
-    patches.rename(fw/'userpatches')
-    task.update(extensions=ext, phase='compile')
-    save()
+    def install_patches(self, patches, staging_dir):
+        # 保留旧镜像，避免打包时混入上一次的产物。首次替换的补丁单独留存。
+        images = self.framework/'output/images'
+        if images.is_symlink() or (self.framework/'userpatches').is_symlink():
+            fail('拒绝替换符号链接')
+        if images.exists() and any(images.iterdir()):
+            backup = STATE/'previous-images'/str(time.time_ns())
+            backup.parent.mkdir(exist_ok=True)
+            images.rename(backup)
+        images.mkdir(parents=True, exist_ok=True)
+        if (self.framework/'userpatches').exists():
+            original = STATE/'original-userpatches'
+            (self.framework/'userpatches').rename(staging_dir/'previous' if original.exists() else original)
+        patches.rename(self.framework/'userpatches')
 
-
-def build(task):
-    init()
-    checkout()
-    if task['phase'] == 'prepare':
-        if not state.get('ready'):
-            run('sudo', './compile.sh', 'requirements', cwd=fw)
-            state['ready'] = True
-            save()
-        stage(task)
-    if task['phase'] == 'compile':
-        fetch('uboot')
+    def compile_image(self, extensions):
+        # 编译中断后重新调用框架，由框架决定哪些缓存可以复用。
+        self.fetch('uboot')
         run('./compile.sh', 'build', 'opi5plus', 'BOARD=orangepi5-plus', 'BRANCH=current',
             'RELEASE=trixie', 'KERNEL_CONFIGURE=no', 'BUILD_DESKTOP=no', 'BUILD_MINIMAL=no',
-            'EXPERT=yes', 'SHARE_LOG=no', 'ENABLE_EXTENSIONS='+task['extensions'],
-            'COMPRESS_OUTPUTIMAGE=sha,img,xz', cwd=fw)
-        task['phase'] = 'package'
-        save()
-    DIST.mkdir(exist_ok=True)
-    out = DIST / (task['variant']+'-'+task['id'])
-    images = fw/'output/images'
-    if out.exists():
-        # package.sh may already have moved the xz before an interruption.
-        files = list(out.glob('*.img.xz'))
-        if not any(out.iterdir()):
-            out.rmdir()
+            'EXPERT=yes', 'SHARE_LOG=no', 'ENABLE_EXTENSIONS='+extensions,
+            'COMPRESS_OUTPUTIMAGE=sha,img,xz', cwd=self.framework)
+
+    def package_image(self, task):
+        DIST.mkdir(exist_ok=True)
+        output = DIST / (task['variant']+'-'+task['id'])
+        images = self.framework/'output/images'
+        if output.exists():
+            self.recover_package(output, images)
+        if not output.exists():
+            run('bash', 'tools/ci/package.sh', task['variant'], images, output,
+                env=dict(os.environ, GITHUB_SHA=task['sha'], GITHUB_RUN_ID=task['id'],
+                         GITHUB_RUN_ATTEMPT='1', GITHUB_OUTPUT=str(STATE/'packages.txt')))
+        return output
+
+    def recover_package(self, output, images):
+        """打包中断时镜像可能已经移走。只在产物唯一时补全并验证校验文件。"""
+        files = list(output.glob('*.img.xz'))
+        if not any(output.iterdir()):
+            output.rmdir()
         elif len(files) == 1 and not list(images.glob('*.img.xz')):
             run('xz', '-t', files[0])
             check = Path(str(files[0])+'.sha256')
             if not check.exists() or not check.stat().st_size:
-                write(check, run('sha256sum', files[0].name, cwd=out, read=True))
-            run('sha256sum', '-c', check.name, cwd=out)
+                write(check, run('sha256sum', files[0].name, cwd=output, read=True))
+            run('sha256sum', '-c', check.name, cwd=output)
         else:
-            fail(f'请先检查已有产物：{out}')
-    if not out.exists():
-        run('bash', 'tools/ci/package.sh', task['variant'], images, out,
-            env=dict(os.environ, GITHUB_SHA=task['sha'], GITHUB_RUN_ID=task['id'],
-                     GITHUB_RUN_ATTEMPT='1', GITHUB_OUTPUT=str(STATE/'packages.txt')))
-    state.update(success=versions(), last=task['variant'])
-    del state['task']
-    save()
-    print('构建完成:', out)
+            fail(f'请先检查已有产物：{output}')
 
+    def finish_build(self, task, output):
+        self.state.update(success=self.versions(), last=task['variant'])
+        del self.state['task']
+        self.save()
+        print('构建完成:', output)
 
-parser = argparse.ArgumentParser(add_help=False, usage='bash build-local.sh help')
-parser.add_argument('cmd', nargs='?', default='server', choices='server atv status resume cancel clean proxy fetch adopt update rollback'.split())
-parser.add_argument('arg', nargs='?')
-if sys.argv[1:] in (['help'], ['-h'], ['--help']):
-    print(HELP)
-    sys.exit()
-args = parser.parse_args()
-cmd, arg = args.cmd, args.arg
-if (cmd in ('adopt', 'proxy', 'fetch')) != (arg is not None):
-    parser.error('参数错误，使用 help 查看命令')
-if cmd == 'fetch' and arg not in ('uboot', 'kernel', 'shallow'):
-    parser.error('fetch uboot|kernel|shallow')
-if os.geteuid() == 0 and cmd != 'status':
-    fail('请使用普通用户运行，不要 sudo 整个脚本')
-STATE.mkdir(parents=True, exist_ok=True)
-lock = (STATE/'lock').open('a')
-try:
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    if cmd != 'status':
-        fail('另一项本地操作正在运行')
-    print('后台任务正在运行')
-state = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
-mode = PROXY.read_text().strip() if PROXY.exists() else 'env'
-if cmd == 'proxy':
-    proxy(arg)
-    write(PROXY, arg)
-    print('代理模式:', arg)
-    sys.exit()
-proxy(mode)
-name = arg if cmd == 'adopt' else state.get('workspace', 'local/work' if (STATE/'work/build/.git').is_dir() else '.')
-if cmd == 'adopt' and (state or not re.fullmatch(r'(atv|server)-[\w.-]+', name)):
-    fail('只能首次接管 build/ 下的 atv-* 或 server-* 工作区')
-work = BASE / name
-if not work.resolve().is_relative_to(BASE.resolve()) or work.is_symlink():
-    fail('工作区路径异常')
-# Keep upstream Git names in state.json; only their local paths differ.
-repos = {'build': work/('armbian' if work == BASE else 'build'), 'os': work/'os'}
-fw = repos['build']
-if any(p.is_symlink() for p in repos.values()):
-    fail('仓库目录不能是符号链接')
-if cmd == 'adopt' and ((BASE/'armbian').exists() or (BASE/'os').exists()):
-    fail('已存在固定工作区，不能重复接管')
-marker = fw/'cache/git-bare/u-boot/.git/armbian-bare-tree-done-oras'
-scratch = STATE/'scratch'
-scratch.mkdir(exist_ok=True)
-try:
-    if cmd == 'status':
-        status()
-    elif cmd == 'adopt':
-        if not (fw/'compile.sh').is_file() or not (repos['os']/'userpatches').is_dir():
+    def git(self, repo, *args):
+        return run('git', *args, cwd=self.repos[repo], read=True)
+
+    def versions(self):
+        return {r: self.git(r, 'rev-parse', 'HEAD') for r in REPOS}
+
+    def init_repositories(self):
+        if 'pins' in self.state:
+            return
+        self.workspace.mkdir(exist_ok=True)
+        for repo in REPOS:
+            dest = self.repos[repo]
+            if not dest.exists():
+                clone_dir = Path(tempfile.mkdtemp(prefix='clone-', dir=self.scratch))
+                run('git', 'clone', '--depth', '1', '--branch', 'main',
+                    f'https://github.com/armbian/{repo}.git', clone_dir)
+                clone_dir.rename(dest)
+        self.state['workspace'] = str(self.workspace.relative_to(BASE))
+        self.state['pins'] = self.versions()
+        self.keep_versions(self.state['pins'])
+        self.save()
+
+    def keep_versions(self, pins):
+        # 为固定版本保留引用，避免 Git 垃圾回收后无法回退。
+        for repo, sha in pins.items():
+            self.git(repo, 'update-ref', 'refs/d3588/'+sha, sha)
+
+    def checkout_pinned_versions(self):
+        for repo in REPOS:
+            if self.git(repo, 'status', '--porcelain', '--untracked-files=no'):
+                fail(f'{repo} 有本地修改，先备份并处理后再试')
+            pin = self.state['pins'][repo]
+            if self.git(repo, 'rev-parse', 'HEAD') != pin:
+                self.git(repo, 'checkout', '--detach', pin)
+
+    def fetch(self, kind):
+        if kind == 'uboot' and self.uboot_marker.is_file():
+            print('U-Boot Git 树已就绪，跳过下载')
+            return
+        run(sys.executable, '-I', 'tools/local/gitball.py', kind, self.framework, STATE/'downloads')
+
+    def status(self, mode):
+        print('框架:', self.framework, '\nOS:', self.repos['os'], '\n代理:', mode, '\n任务:', self.state.get('task', '无'))
+        for key in ('pins', 'success'):
+            print('下次构建' if key == 'pins' else '成功版本', self.state.get(key, '尚未记录'))
+        print('可用空间: %.1f GiB' % (shutil.disk_usage(ROOT).free / 2**30))
+        for path in (self.framework/'cache', self.framework/'output/debs', STATE/'downloads', DIST):
+            if path.is_dir():
+                du = sp.run(['du', '-sh', path], capture_output=True, text=True)
+                print(du.stdout.strip(), '（仅可读部分）' if du.returncode else '')
+        print('U-Boot Git 树:', '就绪' if self.uboot_marker.is_file() else '未检测到完成标记')
+        images = sorted(DIST.glob('*/*.img.xz'), key=lambda p: p.stat().st_mtime)
+        if images:
+            print('最近镜像:', images[-1])
+
+    def adopt(self, name):
+        if not (self.framework/'compile.sh').is_file() or not (self.repos['os']/'userpatches').is_dir():
             fail('没有找到完整的 build 和 os')
-        pins = versions()
-        keep(pins)
-        state.update(workspace=name, pins=pins, success=pins, ready=True, last=name.split('-')[0])
-        save()
-        status()
+        pins = self.versions()
+        self.keep_versions(pins)
+        self.state.update(workspace=name, pins=pins, success=pins, ready=True, last=name.split('-')[0])
+        self.save()
+
+    def update(self):
+        # pins 决定下一次构建的版本，success 保留最近成功版本供 rollback 使用。
+        self.init_repositories()
+        pins = {}
+        for repo in REPOS:
+            self.git(repo, 'fetch', '--depth=1', 'origin', 'main')
+            pins[repo] = self.git(repo, 'rev-parse', 'FETCH_HEAD')
+        self.keep_versions(pins)
+        self.state.update(pins=pins, ready=False)
+        self.save()
+        print('下次使用:', pins)
+
+    def rollback(self):
+        if not self.state.get('success'):
+            fail('暂无成功版本')
+        self.state.update(pins=self.state['success'], ready=False)
+        self.save()
+        print('下次使用:', self.state['pins'])
+
+    def clean(self):
+        for item in self.scratch.iterdir():
+            if item.name.startswith(('stage-', 'clone-')) and not item.is_symlink():
+                shutil.rmtree(item)
+        print('已清理临时目录；缓存和镜像未删除')
+
+
+def dispatch(cmd, arg):
+    state = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+    mode = PROXY.read_text().strip() if PROXY.exists() else 'env'
+    if cmd == 'proxy':
+        proxy(arg)
+        write(PROXY, arg)
+        print('代理模式:', arg)
+        return
+    proxy(mode)
+    # 兼容旧版工作区；新构建默认直接使用 build 目录。
+    default_workspace = 'local/work' if (STATE / 'work/build/.git').is_dir() else '.'
+    name = arg if cmd == 'adopt' else state.get('workspace', default_workspace)
+    if cmd == 'adopt' and (state or not re.fullmatch(r'(atv|server)-[\w.-]+', name)):
+        fail('只能首次接管 build/ 下的 atv-* 或 server-* 工作区')
+    if cmd == 'adopt' and ((BASE/'armbian').exists() or (BASE/'os').exists()):
+        fail('已存在固定工作区，不能重复接管')
+    local = LocalBuild(state, name)
+    if cmd == 'status':
+        local.status(mode)
+    elif cmd == 'adopt':
+        local.adopt(name)
+        local.status(mode)
     elif cmd == 'fetch':
-        init()
-        fetch(arg)
+        local.init_repositories()
+        local.fetch(arg)
     elif cmd == 'resume':
         if not state.get('task'):
             fail('没有未完成任务，请使用 atv 或 server 开始新构建')
-        build(state['task'])
+        local.build(state['task'])
     elif cmd == 'cancel':
         state.pop('task', None)
-        save()
+        local.save()
         print('已清除未完成任务记录，文件保留')
     elif state.get('task'):
         fail('存在未完成任务，请先 resume；放弃任务请使用 cancel（保留缓存）')
     elif cmd == 'clean':
-        for item in scratch.iterdir():
-            if item.name.startswith(('stage-', 'clone-')) and not item.is_symlink():
-                shutil.rmtree(item)
-        print('已清理临时目录；缓存和镜像未删除')
+        local.clean()
     elif cmd == 'update':
-        init()
-        pins = {}
-        for repo in REPOS:
-            git(repo, 'fetch', '--depth=1', 'origin', 'main')
-            pins[repo] = git(repo, 'rev-parse', 'FETCH_HEAD')
-        keep(pins)
-        state.update(pins=pins, ready=False)
-        save()
-        print('下次使用:', pins)
+        local.update()
     elif cmd == 'rollback':
-        if not state.get('success'):
-            fail('暂无成功版本')
-        state.update(pins=state['success'], ready=False)
-        save()
-        print('下次使用:', state['pins'])
+        local.rollback()
     else:
-        sha = run('git', 'rev-parse', 'HEAD', read=True)
-        state['task'] = dict(variant=cmd, id=str(time.time_ns()), sha=sha, phase='prepare')
-        save()
-        build(state['task'])
-except KeyboardInterrupt:
-    fail('已中断。运行 status 检查进度，使用 resume 恢复未完成构建。')
-except (OSError, sp.CalledProcessError) as err:
-    fail(f'操作失败：{err}；请用 status 检查状态')
+        local.start(cmd)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(add_help=False, usage='bash build-local.sh help')
+    parser.add_argument('cmd', nargs='?', default='server', choices='server atv status resume cancel clean proxy fetch adopt update rollback'.split())
+    parser.add_argument('arg', nargs='?')
+    if sys.argv[1:] in (['help'], ['-h'], ['--help']):
+        print(HELP)
+        sys.exit()
+    args = parser.parse_args()
+    cmd, arg = args.cmd, args.arg
+    needs_argument = cmd in ('adopt', 'proxy', 'fetch')
+    if needs_argument != (arg is not None):
+        parser.error('参数错误，使用 help 查看命令')
+    if cmd == 'fetch' and arg not in ('uboot', 'kernel', 'shallow'):
+        parser.error('fetch uboot|kernel|shallow')
+    if os.geteuid() == 0 and cmd != 'status':
+        fail('请使用普通用户运行，不要 sudo 整个脚本')
+    return cmd, arg
+
+
+def main():
+    cmd, arg = parse_args()
+    STATE.mkdir(parents=True, exist_ok=True)
+    # 整条命令持有锁，只有 status 允许在另一个任务运行时读取状态。
+    with (STATE / 'lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if cmd != 'status':
+                fail('另一项本地操作正在运行')
+            print('后台任务正在运行')
+        try:
+            dispatch(cmd, arg)
+        except KeyboardInterrupt:
+            fail('已中断。运行 status 检查进度，使用 resume 恢复未完成构建。')
+        except (OSError, sp.CalledProcessError) as err:
+            fail(f'操作失败：{err}；请用 status 检查状态')
+
+
+if __name__ == '__main__':
+    main()
