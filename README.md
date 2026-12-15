@@ -1,5 +1,7 @@
 # D3588｜ATV 刷机后安装 Android TV
 
+本地编译请看 [Linux 本地构建与命令速查](docs/local-build.md)，或运行 `bash build-local.sh help`。
+
 GitHub Actions 只提供 `server` 和 `atv`。以下步骤适用于刚刷好的 **`atv` 镜像**。它已预装 Waydroid 和 `atv` 管理工具，只缺 Android TV 的 system 和 vendor 镜像。无需再用 `apt` 安装，也不用手动执行 `waydroid init`。
 
 ## 1. 在板子上准备接收目录
