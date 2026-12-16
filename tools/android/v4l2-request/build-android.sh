@@ -85,7 +85,7 @@ EOF
         "$LIBDRM_BUILD/generated_static_table_fourcc.h"
 
     for cfile in xf86drm.c xf86drmHash.c xf86drmRandom.c xf86drmSL.c xf86drmMode.c; do
-        "$CC" -O2 -fPIC -DHAVE_CONFIG_H \
+        "$CC" -O2 -fPIC -D_GNU_SOURCE -DHAVE_CONFIG_H \
             -I"$LIBDRM_BUILD" \
             -I"$LIBDRM_SRC" \
             -I"$LIBDRM_SRC/include/drm" \
