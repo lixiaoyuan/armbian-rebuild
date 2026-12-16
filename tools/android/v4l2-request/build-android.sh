@@ -76,6 +76,8 @@ if [[ ! -f "$SYSROOT_EXT/lib/libdrm.so" ]]; then
 #define HAVE_VISIBILITY 1
 #define UDEV 0
 #define MAJOR_IN_SYSMACROS 1
+#define HAVE_SYS_SYSMACROS_H 1
+#include <sys/sysmacros.h>
 EOF
 
     python3 "$LIBDRM_SRC/gen_table_fourcc.py" \
