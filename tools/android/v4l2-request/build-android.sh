@@ -130,9 +130,9 @@ if [[ ! -d "$FFMPEG_SRC/.git" ]]; then
 fi
 
 # Verify exact pinned commits
-[[ "$(git -C "$FFMPEG_SRC" rev-parse refs/tags/n7.0)" == "$FFMPEG_BASE_COMMIT" ]]
-[[ "$(git -C "$FFMPEG_SRC" rev-parse refs/tags/n7.0.3)" == "$FFMPEG_TARGET_COMMIT" ]]
-[[ "$(git -C "$FFMPEG_SRC" rev-parse refs/heads/kwiboo-n7.0)" == "$KWIBOO_FORK_COMMIT" ]]
+[[ "$(git -C "$FFMPEG_SRC" rev-parse 'refs/tags/n7.0^{commit}')" == "$FFMPEG_BASE_COMMIT" ]]
+[[ "$(git -C "$FFMPEG_SRC" rev-parse 'refs/tags/n7.0.3^{commit}')" == "$FFMPEG_TARGET_COMMIT" ]]
+[[ "$(git -C "$FFMPEG_SRC" rev-parse 'refs/heads/kwiboo-n7.0^{commit}')" == "$KWIBOO_FORK_COMMIT" ]]
 
 echo "[3/6] Resetting FFmpeg worktree to n7.0.3 and applying patches..."
 git -C "$FFMPEG_SRC" checkout -f -q "$FFMPEG_TARGET_COMMIT"
