@@ -86,6 +86,7 @@ EOF
 
     for cfile in xf86drm.c xf86drmHash.c xf86drmRandom.c xf86drmSL.c xf86drmMode.c; do
         "$CC" -O2 -fPIC -D_GNU_SOURCE -DHAVE_CONFIG_H \
+            -include "$LIBDRM_BUILD/config.h" \
             -I"$LIBDRM_BUILD" \
             -I"$LIBDRM_SRC" \
             -I"$LIBDRM_SRC/include/drm" \
