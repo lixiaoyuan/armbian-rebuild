@@ -253,14 +253,23 @@ for bin in "$OUTDIR/bin/v4l2req_decode" "$OUTDIR/lib/libavcodec.so" "$OUTDIR/lib
     fi
 done
 
-"$READELF" --dyn-syms --wide "$OUTDIR/lib/libavutil.so" | grep -q ' av_buffer_pool_flush$' || {
+"$READELF" --dyn-syms --wide "$OUTDIR/lib/libavutil.so" | grep -qE ' av_buffer_pool_flush(@@|$)' || {
     echo "ERROR: av_buffer_pool_flush not exported by libavutil.so" >&2
     exit 1
 }
-"$READELF" --dyn-syms --wide "$OUTDIR/lib/libavcodec.so" | grep -q 'ff_v4l2_request\|v4l2_request\|avcodec_get_hw_config' || {
-    echo "ERROR: expected symbols missing in libavcodec.so" >&2
+"$READELF" --dyn-syms --wide "$OUTDIR/lib/libavcodec.so" | grep -qE ' avcodec_get_hw_config(@@|$)' || {
+    echo "ERROR: avcodec_get_hw_config missing in libavcodec.so" >&2
     exit 1
 }
+strings "$OUTDIR/lib/libavcodec.so" | grep -q 'FFMPEG_V4L2_REQUEST_MEDIA' || {
+    echo "ERROR: Android libudev-free path missing in libavcodec.so" >&2
+    exit 1
+}
+
+if [[ -d "$REPO_ROOT/tools/linux/clips" ]]; then
+    mkdir -p "$OUTDIR/clips"
+    cp "$REPO_ROOT/tools/linux/clips/"*.mp4 "$OUTDIR/clips/"
+fi
 
 cat >"$OUTDIR/run-on-android.sh" <<'EOF'
 #!/system/bin/sh
@@ -276,5 +285,11 @@ exec "$DIR/bin/v4l2req_decode" "$@"
 EOF
 chmod +x "$OUTDIR/run-on-android.sh"
 
+TARBALL="$WORKDIR/p24-android-v4l2req-arm64.tar.gz"
+tar -C "$OUTDIR" -czf "$TARBALL" .
+sha256sum "$TARBALL" >"${TARBALL}.sha256"
+
 echo "Build and verification succeeded! Output directory: $OUTDIR"
+echo "Offline bundle: $TARBALL"
+cat "${TARBALL}.sha256"
 ls -lh "$OUTDIR/bin" "$OUTDIR/lib"
