@@ -1,38 +1,38 @@
-#!/bin/bash
-# Read-only. Checks an already booted tree. No video device is opened.
-set -eu
-mode=${1:-base}
-case $mode in base|R1|R2|A1) ;; *) echo 'Usage: bash preflight.sh base|R1|R2|A1'; exit 2;; esac
+#!/usr/bin/env bash
+# Read-only. No driver loading, DT changes, or opening media devices.
+set -euo pipefail
+case ${1-bsp} in bsp|base) ;; *) echo 'Usage: bash preflight.sh [bsp]' >&2; exit 2;; esac
+source "$(dirname "$0")/checks.sh"
+shopt -s nullglob
 root=/sys/firmware/devicetree/base
 fail=0
-bad(){ echo "FAIL: $*";fail=1; }
-checkpair(){
- local device=$1 mmu=$2
- if [[ ! -s $root/$device/iommus || ! -s $root/$mmu/phandle ]] || ! cmp -s "$root/$device/iommus" "$root/$mmu/phandle";then bad "$device -> $mmu"; fi
-}
-echo "mode=$mode kernel=$(uname -r) model=$(tr -d '\0' <"$root/model")"
-[[ $(uname -r) == 6.18.67-current-rockchip64 ]] || bad 'unexpected kernel'
-grep -aq 'liontron,rk3588-d3588' "$root/compatible" || bad 'wrong board'
-[[ -z $(ls -A /sys/kernel/config/device-tree/overlays 2>/dev/null) ]] || bad 'runtime overlay present'
-for v in /sys/class/video4linux/video*/name;do echo "${v%/name}: $(cat "$v")";done
-for c in 38 40; do
- n=video-codec@fdc${c}000; m=iommu@fdc${c}700
- if [[ $mode == R* ]]; then
-  checkpair "$n" "$m"
-  [[ -L /sys/bus/platform/devices/fdc${c}700.iommu/driver ]] || bad "$m not bound"
-  if [[ $mode == R2 ]]; then
-   pool=0; if [[ $c == 40 ]];then pool=78000;fi
-   cmp -s "$root/$n/sram" "$root/sram@ff001000/codec-sram@$pool/phandle" || bad 'wrong SRAM pool'
-  elif [[ -e $root/$n/sram ]];then bad 'unexpected SRAM';fi
- elif [[ -e $root/$n || -e $root/$m ]];then bad "unexpected $n or $m";fi
+bad(){ echo "FAIL: $*" >&2; fail=1; }
+property(){ tr -d '\0' <"$1"; }
+echo "kernel=$(uname -r) model=$(property "$root/model")"
+vendor_kernel "$(uname -r)" || bad 'expected 6.1.x-vendor-rk35xx'
+grep -azFxq 'liontron,rk3588-d3588' "$root/compatible" || bad 'wrong board'
+[[ -z $(ls -A /sys/kernel/config/device-tree/overlays 2>/dev/null || :) ]] || bad 'runtime overlay present'
+# Neither unit exists on Server. A systemd query error must still stop workloads.
+active=$(systemctl list-units --plain --no-legend --no-pager --state=active,activating,deactivating,reloading,failed \
+    d3588-atv.service waydroid-container.service)
+[[ -z $active ]] || bad "need an isolated baseline: $active"
+
+gpu_tree_ok "$root" || bad 'expected disabled vendor GPU and enabled CSF Panthor with mali-supply'
+panthor_bound || bad 'Panthor not bound'
+for path in /dev/mali* /sys/module/mali* /usr/lib/{,aarch64-linux-gnu/}lib[Mm]ali*.so*; do
+    [[ $path == /sys/module/mali_dp ]] && continue
+    bad "vendor Mali: $path"
 done
-if [[ $mode == R* ]];then grep -qx rkvdec /sys/class/video4linux/video*/name || bad 'rkvdec absent';fi
-if [[ $mode == A1 ]];then
- checkpair video-codec@fdc70000 iommu@fdca0000
- [[ -L /sys/bus/platform/devices/fdca0000.iommu/driver ]] || bad 'AV1 IOMMU not bound'
- [[ -L /sys/bus/platform/devices/fdc70000.video-codec/iommu_group ]] || bad 'AV1 outside IOMMU group'
-elif [[ -e $root/video-codec@fdc70000/iommus || -e $root/iommu@fdca0000 ]]; then bad 'unexpected AV1 changes';fi
-grep -E 'fdc(38100|40100|70000).video-codec' /proc/interrupts || :
-if systemctl is-active --quiet d3588-atv || systemctl is-active --quiet waydroid-container;then bad 'TV active: not an isolated baseline';fi
-if [[ $fail == 0 ]];then echo 'PASS: structure only; no decoding or stability test.';fi
+packages=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n')
+if grep -Ei '^installed .*libmali' <<<"$packages"; then bad 'libmali installed'; fi
+
+for dev in mpp_service rga dma_heap/system dma_heap/system-uncached; do
+    [[ -c /dev/$dev ]] || bad "missing /dev/$dev"
+done
+for addr in fdc30000 fdc38100 fdc48100 fdc70000 fdb50400 fdb60000 fdb70000 fdb80000 \
+            fdc38700 fdc48700 fdca0000 fdb50800 fdb60f00 fdb70f00; do
+    drivers=(/sys/bus/platform/devices/"$addr".*/driver)
+    if ((${#drivers[@]})); then readlink -f "${drivers[@]}"; else bad "unbound media engine @$addr"; fi
+done
+if (( ! fail )); then echo 'PASS: BSP structure and bindings only. No hardware workload executed.'; fi
 exit "$fail"

@@ -1,6 +1,7 @@
 """D3588 本地构建。阅读顺序为 main() → dispatch() → LocalBuild.build()。"""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ CONFIG = STATE / 'state.json'
 PROXY = STATE / 'proxy.txt'
 DIST = ROOT / 'dist'
 REPOS = ('build', 'os')
+BUILD_REV = 'fd4edc24285d3374fc99206a52dd77239f78fa8a'
 HELP = '''D3588 本地构建 | bash build-local.sh 命令
   atv / server           使用固定版本和共享缓存构建（无参数默认 server）
   resume                 继续最近未完成的任务；编译阶段重新调用框架
@@ -25,9 +27,9 @@ HELP = '''D3588 本地构建 | bash build-local.sh 命令
   status                 查看版本、缓存、任务、磁盘、最近镜像
   proxy URL|off|env      保存代理地址 / 关闭 / 恢复继承终端环境
   fetch uboot            预取或修复 U-Boot Git 包，支持断点续传
-  fetch kernel|shallow   预取完整内核或 6.18 浅历史（按实际需要选择）
-  update                 获取上游 main，更新下次构建版本，不启动编译
-  rollback               选择最近一次成功使用的上游版本
+  fetch kernel|shallow   预取完整内核或 6.1 浅历史（按实际需要选择）
+  update                 更新 armbian/os 的 main，保持框架锁定
+  rollback               恢复最近成功的 OS 配置，保持框架锁定
   clean                  仅清理旧配置快照和临时文件，保留下载分片、镜像和缓存
   adopt 目录名           接管 build/ 下已有的成功工作区（仅首次）
   help / -h / --help     显示本说明；详见 docs/local-build.md
@@ -65,6 +67,17 @@ def proxy(value):
     os.environ.update(no_proxy=no, NO_PROXY=no)
 
 
+def profile_digest():
+    """工作树可能有未提交的补丁，不能只检查 HEAD。"""
+    digest = hashlib.sha256(BUILD_REV.encode())
+    for directory in ('userpatches', 'tools/ci', 'tools/local', 'dts'):
+        for path in sorted((ROOT / directory).rglob('*')):
+            if path.is_file() and '__pycache__' not in path.parts:
+                digest.update(str(path.relative_to(ROOT)).encode() + b'\0')
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 class LocalBuild:
     """一次命令使用的工作区。state 持久化到磁盘，task 是其中尚未完成的任务。"""
 
@@ -88,12 +101,14 @@ class LocalBuild:
 
     def start(self, variant):
         sha = run('git', 'rev-parse', 'HEAD', read=True)
-        task = dict(variant=variant, id=str(time.time_ns()), sha=sha, phase='prepare')
+        task = dict(variant=variant, id=str(time.time_ns()), sha=sha, phase='prepare', profile=profile_digest())
         self.state['task'] = task
         self.save()
         self.build(task)
 
     def build(self, task):
+        if task.get('profile') != profile_digest() or task['sha'] != run('git', 'rev-parse', 'HEAD', read=True):
+            fail('旧任务或项目配置已变化，请 cancel 后重新构建')
         self.init_repositories()
         self.checkout_pinned_versions()
 
@@ -135,15 +150,8 @@ class LocalBuild:
         return extensions
 
     def install_patches(self, patches, staging_dir):
-        # 保留旧镜像，避免打包时混入上一次的产物。首次替换的补丁单独留存。
-        images = self.framework/'output/images'
-        if images.is_symlink() or (self.framework/'userpatches').is_symlink():
+        if (self.framework/'userpatches').is_symlink():
             fail('拒绝替换符号链接')
-        if images.exists() and any(images.iterdir()):
-            backup = STATE/'previous-images'/str(time.time_ns())
-            backup.parent.mkdir(exist_ok=True)
-            images.rename(backup)
-        images.mkdir(parents=True, exist_ok=True)
         if (self.framework/'userpatches').exists():
             original = STATE/'original-userpatches'
             (self.framework/'userpatches').rename(staging_dir/'previous' if original.exists() else original)
@@ -151,8 +159,17 @@ class LocalBuild:
 
     def compile_image(self, extensions):
         # 编译中断后重新调用框架，由框架决定哪些缓存可以复用。
+        # 每次进入编译阶段（含续建）都移开旧镜像，避免打包时混入残留产物。
+        images = self.framework/'output/images'
+        if images.is_symlink():
+            fail('拒绝替换符号链接')
+        if images.exists() and any(images.iterdir()):
+            backup = STATE/'previous-images'/str(time.time_ns())
+            backup.parent.mkdir(exist_ok=True)
+            images.rename(backup)
+        images.mkdir(parents=True, exist_ok=True)
         self.fetch('uboot')
-        run('./compile.sh', 'build', 'opi5plus', 'BOARD=orangepi5-plus', 'BRANCH=current',
+        run('./compile.sh', 'build', 'opi5plus', 'BOARD=orangepi5-plus', 'BRANCH=vendor',
             'RELEASE=trixie', 'KERNEL_CONFIGURE=no', 'BUILD_DESKTOP=no', 'BUILD_MINIMAL=no',
             'EXPERT=yes', 'SHARE_LOG=no', 'ENABLE_EXTENSIONS='+extensions,
             'COMPRESS_OUTPUTIMAGE=sha,img,xz', cwd=self.framework)
@@ -162,19 +179,22 @@ class LocalBuild:
         output = DIST / (task['variant']+'-'+task['id'])
         images = self.framework/'output/images'
         if output.exists():
-            self.recover_package(output, images)
+            self.recover_package(output, images, task['variant'])
         if not output.exists():
             run('bash', 'tools/ci/package.sh', task['variant'], images, output,
                 env=dict(os.environ, GITHUB_SHA=task['sha'], GITHUB_RUN_ID=task['id'],
                          GITHUB_RUN_ATTEMPT='1', GITHUB_OUTPUT=str(STATE/'packages.txt')))
         return output
 
-    def recover_package(self, output, images):
+    def recover_package(self, output, images, variant):
         """打包中断时镜像可能已经移走。只在产物唯一时补全并验证校验文件。"""
         files = list(output.glob('*.img.xz'))
         if not any(output.iterdir()):
             output.rmdir()
         elif len(files) == 1 and not list(images.glob('*.img.xz')):
+            label = 'Server' if variant == 'server' else 'ATV'
+            if files[0].is_symlink() or not re.fullmatch(rf'D3588-Trixie-{label}-6\.1\.\d+-\d{{8}}\.img\.xz', files[0].name):
+                fail(f'与当前 BSP 任务不匹配：{files[0]}')
             run('xz', '-t', files[0])
             check = Path(str(files[0])+'.sha256')
             if not check.exists() or not check.stat().st_size:
@@ -197,6 +217,7 @@ class LocalBuild:
 
     def init_repositories(self):
         if 'pins' in self.state:
+            self.pin_framework()
             return
         self.workspace.mkdir(exist_ok=True)
         for repo in REPOS:
@@ -208,7 +229,17 @@ class LocalBuild:
                 clone_dir.rename(dest)
         self.state['workspace'] = str(self.workspace.relative_to(BASE))
         self.state['pins'] = self.versions()
+        self.pin_framework()
         self.keep_versions(self.state['pins'])
+        self.save()
+
+    def pin_framework(self):
+        if self.state['pins']['build'] == BUILD_REV:
+            return
+        self.git('build', 'fetch', '--depth=1', 'origin', BUILD_REV)
+        self.keep_versions({'build': BUILD_REV})
+        self.state['pins']['build'] = BUILD_REV
+        self.state['ready'] = False
         self.save()
 
     def keep_versions(self, pins):
@@ -231,6 +262,7 @@ class LocalBuild:
         run(sys.executable, '-I', 'tools/local/gitball.py', kind, self.framework, STATE/'downloads')
 
     def status(self, mode):
+        print('目标: vendor 6.1.x / armbian/build', BUILD_REV)
         print('框架:', self.framework, '\nOS:', self.repos['os'], '\n代理:', mode, '\n任务:', self.state.get('task', '无'))
         for key in ('pins', 'success'):
             print('下次构建' if key == 'pins' else '成功版本', self.state.get(key, '尚未记录'))
@@ -249,16 +281,15 @@ class LocalBuild:
             fail('没有找到完整的 build 和 os')
         pins = self.versions()
         self.keep_versions(pins)
-        self.state.update(workspace=name, pins=pins, success=pins, ready=True, last=name.split('-')[0])
+        self.state.update(workspace=name, pins=pins.copy(), success=pins, ready=True, last=name.split('-')[0])
+        self.pin_framework()
         self.save()
 
     def update(self):
         # pins 决定下一次构建的版本，success 保留最近成功版本供 rollback 使用。
         self.init_repositories()
-        pins = {}
-        for repo in REPOS:
-            self.git(repo, 'fetch', '--depth=1', 'origin', 'main')
-            pins[repo] = self.git(repo, 'rev-parse', 'FETCH_HEAD')
+        self.git('os', 'fetch', '--depth=1', 'origin', 'main')
+        pins = {'build': BUILD_REV, 'os': self.git('os', 'rev-parse', 'FETCH_HEAD')}
         self.keep_versions(pins)
         self.state.update(pins=pins, ready=False)
         self.save()
@@ -267,7 +298,8 @@ class LocalBuild:
     def rollback(self):
         if not self.state.get('success'):
             fail('暂无成功版本')
-        self.state.update(pins=self.state['success'], ready=False)
+        self.init_repositories()
+        self.state.update(pins={'build': BUILD_REV, 'os': self.state['success']['os']}, ready=False)
         self.save()
         print('下次使用:', self.state['pins'])
 

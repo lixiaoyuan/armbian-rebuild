@@ -24,15 +24,17 @@ image=${files[0]}
 
 # 镜像必须非空，且不能是符号链接。
 [[ -s $image && ! -L $image ]]
-# ${image##*/} 去掉目录，只检查文件名。版本号后必须接 _、- 或结尾的 .img.xz，避免误匹配 6.18.670。
-[[ ${image##*/} =~ _6\.18\.67([_-]|\.img\.xz$) ]] || { echo "Unexpected kernel in $image" >&2; exit 1; }
+# 上游把 BRANCH 单列，内核版本取自 linux-image 的 Source 字段。
+pattern='(^|_)Orangepi5-plus_trixie_vendor_(6\.1\.[0-9]+)\.img\.xz$'
+[[ ${image##*/} =~ $pattern ]] || { echo "Unexpected BSP image: $image" >&2; exit 1; }
+version=${BASH_REMATCH[2]}
 # 测试压缩包的完整性，不写出解压后的镜像。
 xz -t -- "$image"
 
-prefix="D3588-Trixie-${label}-6.18.67"
+prefix="D3588-Trixie-${label}-$version"
 # CI 产物名和标签用提交哈希前 8 位、运行 ID 和尝试次数，区分同一天的多次构建和重跑。
 artifact="$prefix-${GITHUB_SHA:0:8}-${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
-# 镜像文件名只在前缀后加北京时间的日期，例如 D3588-Trixie-Server-6.18.67-20261215。
+# 镜像文件名只在前缀后加北京时间的日期，例如 D3588-Trixie-Server-6.1.172-20261215。
 name="$prefix-$(TZ=Asia/Shanghai date +%Y%m%d)"
 mkdir -- "$out"
 mv -- "$image" "$out/$name.img.xz"

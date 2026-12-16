@@ -13,7 +13,7 @@ kind, framework, cache = sys.argv[1:]
 repo, folder, filename = {
     'uboot': ('u-boot-git', 'u-boot', 'u-boot-complete.git.tar'),
     'kernel': ('kernel-git', 'kernel', 'linux-complete.git.tar'),
-    'shallow': ('kernel-git-shallow-6.18', 'kernel', 'linux-shallow-6.18.git.tar'),
+    'shallow': ('kernel-git-shallow-6.1', 'kernel', 'linux-shallow-6.1.git.tar'),
 }[kind]
 name = 'armbian/shallow/' + repo
 url = 'https://ghcr.io/v2/' + name

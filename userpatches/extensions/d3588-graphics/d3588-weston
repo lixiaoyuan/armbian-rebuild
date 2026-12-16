@@ -1,12 +1,30 @@
 #!/bin/sh
 set -eu
+. /usr/local/lib/d3588-graphics/display.sh
 
-# DRM 卡号可能随启动顺序变化。按设备路径选择显示控制器，避开 Panthor 渲染节点。
-dev=$(readlink -e /dev/dri/by-path/platform-display-subsystem-card) || {
-    echo 'Rockchip DRM display controller not found' >&2
+display=$(d3588_display /sys/class/drm) || {
+    echo 'No connected Rockchip HDMI output or Panthor render node' >&2
     exit 1
 }
+# If a cable moved while PipeWire started, retry with a consistent audio route.
+[ "${D3588_DISPLAY:-$display}" = "$display" ] || {
+    echo 'Display selection changed, restart ATV' >&2
+    exit 1
+}
+read -r card connector render <<EOF
+$display
+EOF
+[ -c "/dev/dri/$card" ] && [ -c "/dev/dri/$render" ] || exit 1
+printf 'Using %s %s and %s\n' "$card" "$connector" "$render" >&2
 
-# Weston 需要卡名，套接字名称与 ATV 用户会话保持一致。
-exec /usr/bin/weston --config=/etc/xdg/weston/waydroid.ini \
-    --drm-device="${dev##*/}" --renderer=gl --socket=wayland-0 "$@"
+# Disable the other connector so a kiosk client cannot land on the wrong TV.
+other=HDMI-A-2
+[ "$connector" = HDMI-A-1 ] || other=HDMI-A-1
+config=${XDG_RUNTIME_DIR:?}/d3588-weston.ini
+tmp=$(mktemp "$config.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+sed -e "s/@ACTIVE@/$connector/" -e "s/@INACTIVE@/$other/" \
+    /etc/xdg/weston/waydroid.ini > "$tmp"
+mv -fT "$tmp" "$config"
+exec /usr/bin/weston --config="$config" --drm-device="$card" \
+    --renderer=gl --socket=wayland-0 "$@"

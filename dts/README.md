@@ -1,107 +1,39 @@
-# Liontron D-3588 — Linux 6.18.67 (LTS) 设备树与 `make` 编译指南
+# D-3588 Rockchip 6.1 BSP 设备树
 
-`rk3588-lz-d3588.dts` 是 **Linux 6.18.67 LTS** 的板级源码，已合入 R1 的双 RKVDEC 和两个 IOMMU 节点。两个 IOMMU 共用中断 96，RCB 使用系统内存。
+Server 和 ATV 直接安装 [BSP DTB](../userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-bsp61.dtb)。[板级源码](rk3588-lz-d3588-bsp61.dts) 以 [linux-rockchip 6.1.172](https://github.com/armbian/linux-rockchip/tree/ca8deded5f725d8079cbb1520d50a8765c49f7ab/arch/arm64/boot/dts/rockchip) 为编译基线，参考同目录的 `rk3588-orangepi-5-plus.dts`。镜像内核跟随 `rk-6.1-rkr7.2`，升级后需对照 `/boot/d3588-kernel-commit` 复核绑定。旧主线 DTS、基础 DTB 和 R1 仅用于历史对照。回退请恢复完整旧镜像。
 
-镜像默认安装并启用实测的 `rk3588-lz-d3588-R1.dtb`，同时保留 `rk3588-lz-d3588.dtb` 供回退。两份二进制和板级源码的校验值见 `dts/STABLE.sha256`。下文编译出的同名 `rk3588-lz-d3588.dtb` 已包含 R1，请勿覆盖回退文件。
+## 关键差异
 
-`bash tools/ci/test.sh` 使用 `device-tree-compiler` 中的 `dtc` 和 `fdtoverlay`，将源码中的 `&{/}` 块应用到回退 DTB，再与实测 R1 比较排序后的设备树。该离线检查只覆盖 R1 增量，完整编译需要以下内核源码。
+- Vendor U-Boot 自用 `rk3588-evb`，保留 RockUSB。Linux 禁用 FIQ 调试器，移除 BSP 固定根分区参数，由启动脚本指定根盘和 `ttyS2`，两个 USB DRD 控制器使用 host 模式。
+- 引入 BSP 的 RK806 单 PMIC、电源和显示定义。GMAC1 在 MAC 节点用 `snps,reset-gpio` 指定低有效 GPIO3_B7。SDIO 限制 25 MHz，驱动相位由 DKMS 补丁设置。按原板 UART9m0 接线交换串口别名 4/9，让蓝牙服务使用 `/dev/ttyS4`。I²C6 的 HYM8563 地址为 `6-0051`。
+- 直接关闭 `gpu`，启用 `gpu_panthor`，同时调整供电和温控引用。不要叠加 GPU overlay。HDMI0/1 分别使用 VP0/1 和 I2S5/6。
+- 使用 BSP 的 MPP、RKVDEC、AV1、RGA 和配套 MMU。CMA 预留 128 MiB。系统 DMA heap 由内核配置提供，实际设备和访问权限按[板端步骤](../docs/HARDWARE.md)验收。
 
-## 相对 7.3.6 版本的 6.18.67 适配要点
+## 重新生成
 
-1. **独立定义 `wifi_32k` 固定时钟（32.768 kHz）**：在板级节点中自带 `wifi_32k: clock-32k`，供 `sdio_pwrseq` 与 `uart9/bluetooth`（AP6212）使用，避免不同 6.18 源码树中 `rk3588-base.dtsi` 缺少 `xin32k` 标签导致编译报错。
-2. **完整主线 6.18 绑定**：
-   - 双 HDMI 显示与音频：`&vop`、`&vp0`/`&vp1`、`&hdptxphy0`/`&hdptxphy1`、`&hdmi0`/`&hdmi1`、`&hdmi0_sound`/`&hdmi1_sound`、`&i2s5_8ch`/`&i2s6_8ch`，以及 `vcc5v0_hdmi0`（`GPIO4_A1`）供电。
-   - GPU：`&gpu`（Panthor Mali-G610）。
-   - 存储与总线：eMMC HS400、TF 卡 SDR104、SATA 3.0（`combphy0_ps`）、USB 3.0/2.0 全主机模式。
-   - 网络与无线：GMAC1 RGMII + PCIe 2.0 x1 RTL8111 + AP6212 Wi-Fi/BT + Mini-PCIe 4G 供电与复位释放。
-   - 音频与工控：ES8388（`simple-audio-card`）、单颗 RK806 PMIC、PCF8563 RTC、UART0/2/3/7/8/9、I2C5、GPIO-IR、Power-Hold（`GPIO0_C6`）。
-   - `&can1` 默认注释：如所用 6.18.67 源码中的 `rk3588-base.dtsi` 包含 `can1` 节点，可取消注释启用。
-
----
-
-## 一、下载 Linux 6.18.67 源码
-
-在 Linux 主机或 Windows WSL2（Ubuntu/Debian）中执行：
-
-### 方式 1：下载官方源码压缩包（推荐，最快）
+在项目根目录执行。`kernel` 指向已检出上述提交的完整 Linux 源码目录，需保留头文件符号链接。当前文件使用 GCC 16.2 的预处理器与 dtc 1.8.1 生成。不同工具版本可能改变二进制布局。
 
 ```bash
-# 官方 kernel.org 源
-wget https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.67.tar.xz
-
-# 国内推荐清华镜像（速度更快，二选一即可）
-# wget https://mirrors.tuna.tsinghua.edu.cn/kernel/v6.x/linux-6.18.67.tar.xz
-
-tar -xf linux-6.18.67.tar.xz
-cd linux-6.18.67
+set -eu
+kernel=/path/to/linux-rockchip
+test "$(git -C "$kernel" rev-parse HEAD)" = ca8deded5f725d8079cbb1520d50a8765c49f7ab
+src=dts/rk3588-lz-d3588-bsp61.dts
+dst=userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-bsp61.dtb
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+    -I "$kernel/include" -I "$kernel/arch/arm64/boot/dts/rockchip" "$src" -o "$work/tree.dts"
+dtc -@ -I dts -O dtb -o "$work/tree.dtb" "$work/tree.dts"
+bash tools/ci/test-bsp.sh "$work/tree.dtb"
+cmp "$work/tree.dtb" "$dst" || echo "请检查 DTB 差异"
 ```
 
-### 方式 2：通过 Git 浅克隆指定标签
+若有意更新，先检查预处理结果、编译警告与反编译差异。在同一 shell 中确认变更后执行以下命令。只做复现时无需覆盖文件。
 
 ```bash
-git clone --depth 1 --branch v6.18.67 \
-    https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git \
-    linux-6.18.67
-cd linux-6.18.67
+install -m 0644 "$work/tree.dtb" "$dst"
+sha256sum "$src" "$dst" > dts/STABLE.sha256
+bash tools/ci/test.sh
 ```
 
----
-
-## 二、安装编译依赖
-
-```bash
-sudo apt update
-sudo apt install -y build-essential bc bison flex libssl-dev \
-    device-tree-compiler gcc-aarch64-linux-gnu wget xz-utils
-```
-
-> 如果直接在 ARM64 开发板上本地编译，可省略 `gcc-aarch64-linux-gnu`。
-
----
-
-## 三、通过 `make` 命令编译 `rk3588-lz-d3588.dtb`
-
-### 1. 复制 `.dts` 并加入 Rockchip `Makefile`
-
-```bash
-# 假设当前已在 linux-6.18.67 源码根目录
-# 若在 WSL2 中，Windows 路径 D:\D3588分享\dts\linux-6.18.67 对应 /mnt/d/D3588分享/dts/linux-6.18.67
-cp /mnt/d/D3588分享/dts/linux-6.18.67/rk3588-lz-d3588.dts arch/arm64/boot/dts/rockchip/
-
-# 将目标 dtb 注册到 Makefile（只执行一次，避免重复追加）
-grep -q 'rk3588-lz-d3588.dtb' arch/arm64/boot/dts/rockchip/Makefile || \
-    echo 'dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-lz-d3588.dtb' >> arch/arm64/boot/dts/rockchip/Makefile
-```
-
-### 2. 生成默认配置并单独编译该 `.dtb`
-
-**在 x86_64 电脑 / WSL2 上交叉编译：**
-
-```bash
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- DTC_FLAGS="-@" rockchip/rk3588-lz-d3588.dtb
-```
-
-**在 ARM64 开发板本机编译：**
-
-```bash
-make defconfig
-make DTC_FLAGS="-@" rockchip/rk3588-lz-d3588.dtb
-```
-
-> 说明：`DTC_FLAGS="-@"` 会在 `.dtb` 中保留符号表（`__symbols__`），方便 Armbian 等系统加载 `.dtbo` 设备树覆盖层；若不需要 overlay，可去掉该参数。
-
-### 3. 获取编译产物
-
-编译成功后，生成的 `.dtb` 位于：
-
-```text
-arch/arm64/boot/dts/rockchip/rk3588-lz-d3588.dtb
-```
-
----
-
-## 四、常见编译排错提示
-
-- **`Reference to non-existent node or label "hdmi0_sound"` / `"hdmi1_sound"`**：说明当前源码的 `rk3588-base.dtsi` / `rk3588-extra.dtsi` 未预定义对应音频节点，直接注释掉 `&hdmi0_sound` / `&hdmi1_sound` 即可通过编译（不影响 HDMI 显示输出）。
-- **`Reference to non-existent node or label "hdptxphy0"`**：说明源码使用旧标签名，将 `&hdptxphy0`/`&hdptxphy1` 改为 `&hdptxphy_hdmi0`/`&hdptxphy_hdmi1`（Linux 6.18 主线默认已为 `hdptxphy0`/`hdptxphy1`）。
+BSP 包含地址相同的互斥 GPU 节点，因此 dtc 会报告重复单元地址。自检直接解析实际 DTB，检查两个节点的状态和供电、散热、音频、MMU 等引用。新警告仍需逐项核查。

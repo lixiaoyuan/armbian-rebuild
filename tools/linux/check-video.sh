@@ -1,46 +1,46 @@
-#!/bin/bash
-# Run as a user with video/media access. Does not install packages or change DT.
+#!/usr/bin/env bash
+# Linux BSP only. Never installs tools, edits DT, mounts storage or changes permissions.
 set -euo pipefail
 cd "$(dirname "$0")"
-case ${1:-} in
-  R1|R2|A1) mode=$1;;
-  *) echo 'Requires a recoverable lab card: R1 / R2 / A1';exit 2;;
-esac
-[[ ${2:-} == --isolated-lab ]] || { echo 'Refusing: no lab confirmation'; exit 2; }
+case ${1-} in mpp|rga|all) mode=$1;; *) echo 'Usage: bash check-video.sh mpp|rga|all --isolated-lab' >&2; exit 2;; esac
+[[ $# == 2 && $2 == --isolated-lab ]] || { echo 'Refusing: no lab confirmation' >&2; exit 2; }
+(( EUID != 0 )) || { echo 'Run as an unprivileged user' >&2; exit 1; }
 root=$(findmnt -no SOURCE /)
 [[ $root =~ ^/dev/mmcblk[0-9]+p[0-9]+$ ]] || { echo 'Need a separate SD card root'; exit 1; }
 part=${root##*/}
 [[ $(cat /sys/class/block/${part%p*}/device/type) == SD ]] || { echo 'Not SD'; exit 1; }
-bash ./preflight.sh "$mode"
+bash ./preflight.sh bsp
 sha256sum -c SHA256SUMS
+unverified(){ echo "UNVERIFIED: $* (see docs/HARDWARE.md)" >&2; exit 3; }
+ffmpeg=${FFMPEG:-ffmpeg}
+if [[ -z ${FFMPEG:-} && -x /usr/lib/jellyfin-ffmpeg/ffmpeg ]]; then ffmpeg=/usr/lib/jellyfin-ffmpeg/ffmpeg; fi
+for cmd in "$ffmpeg" python3 timeout; do command -v "$cmd" >/dev/null || unverified "missing $cmd"; done
+for dev in /dev/dma_heap/system /dev/dma_heap/system-uncached; do
+    [[ -r $dev && -w $dev ]] || unverified "no access to $dev"
+done
+run(){ timeout -k 3 25 "$ffmpeg" -nostdin -hide_banner -v error -xerror "$@"; }
+irq(){ python3 -I media.py irq "$@" </proc/interrupts; }
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
-export GST_REGISTRY="$tmp/registry.bin"
-irq(){ python3 -I video-irq.py "$mode" "$@" < /proc/interrupts; }
-selected=${3:-all}
-ran=0
-
-while read -r f codec bytes digest <&3; do
-  if [[ $mode == A1 ]]; then
-      [[ $codec == av1 ]] || continue
-  elif [[ $codec == av1 ]]; then continue; fi
-  [[ $selected == all || $selected == "$f" ]] || continue
-  ran=1
-  echo "$f via v4l2sl${codec}dec"
-  if ! gst-inspect-1.0 "v4l2sl${codec}dec" > /dev/null; then echo 'Hardware element unavailable';exit 1;fi
-  before=$(irq)
-  echo "IRQ before=$before"
-  if ! timeout -k 3 25 gst-launch-1.0 -q filesrc location="clips/$f.mp4" ! qtdemux ! "${codec}parse" ! "v4l2sl${codec}dec" ! videoconvert ! video/x-raw,format=I420 ! fdsink fd=1 | python3 -I -c 'import sys,hashlib
-h=hashlib.md5();n=0
-while b:=sys.stdin.buffer.read(1048576):h.update(b);n+=len(b)
-print(n,h.hexdigest());sys.exit(not(n==int(sys.argv[1]) and h.hexdigest()==sys.argv[2]))' "$bytes" "$digest";then echo 'Decode or frame comparison failed';exit 1;fi
-  irq "$before"
-done 3<<'DATA'
-libx264 h264 8294400 57cea72ac55adbeb2629a6129df95ba1
-libx265 h265 8294400 9aeb29f5f2de1067a06cc548a4dc130c
-libvpx-vp9 vp9 8294400 2927da3bee37670c454c64d14df0f64c
-libx264-hd h264 186624000 60b9f95dd14149ef3c22e1669d5e8390
-libx265-hd h265 186624000 bf30692c06c66c787ac504e044a1a119
-libaom-av1 av1 8294400 8f98d9967cb79589af161df08ed4c403
-DATA
-[[ $ran == 1 ]] || { echo 'Unknown clip or incompatible mode'; exit 2; }
-echo 'Sample bytes, digest and IRQ delta passed; review kernel logs separately.'
+if [[ $mode != rga ]]; then
+    [[ -r /dev/mpp_service && -w /dev/mpp_service ]] || unverified 'no access to /dev/mpp_service'
+    decoders=$(run -decoders) || unverified 'cannot list decoders'
+    grep -wq h264_rkmpp <<<"$decoders" || unverified 'missing h264_rkmpp decoder'
+    before=$(irq mpp)
+    run -c:v h264_rkmpp -i clips/libx264.mp4 -map 0:v:0 -fps_mode passthrough \
+        -pix_fmt yuv420p -f rawvideo "$tmp/mpp.yuv"
+    irq mpp "$before"
+    python3 -I media.py verify mpp <"$tmp/mpp.yuv"
+fi
+if [[ $mode != mpp ]]; then
+    [[ -r /dev/rga && -w /dev/rga ]] || unverified 'no access to /dev/rga'
+    filters=$(run -filters) || unverified 'cannot list filters'
+    grep -wq scale_rkrga <<<"$filters" || unverified 'missing scale_rkrga filter'
+    python3 -I media.py pattern >"$tmp/bars.nv12"
+    before=$(irq rga)
+    run -init_hw_device rkmpp=rk -filter_hw_device rk -f rawvideo -pix_fmt nv12 -s 640x360 \
+        -i "$tmp/bars.nv12" -vf hwupload,scale_rkrga=w=320:h=180:format=nv12,hwdownload,format=nv12 \
+        -frames:v 1 -f rawvideo "$tmp/rga.nv12"
+    irq rga "$before"
+    python3 -I media.py verify rga <"$tmp/rga.nv12"
+fi
+echo "PASS: Linux $mode workload, output and IRQ delta. Review kernel logs separately."

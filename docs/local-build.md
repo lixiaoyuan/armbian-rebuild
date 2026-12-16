@@ -24,9 +24,9 @@ bash build-local.sh atv    # 或 bash build-local.sh server，只选一个
 | `proxy http://主机:端口` | 保存本机代理，后续命令自动加载。不要在地址内写密码。 |
 | `proxy off` / `proxy env` | 清除本地入口进程的代理变量 / 恢复继承终端变量。不会修改系统、Docker 守护进程或全局 Git 配置。 |
 | `fetch uboot` | 检查 U-Boot 源码树标记；未就绪则预取 Git tar。构建前会自动检查此项。 |
-| `fetch kernel` / `fetch shallow` | 分别预取完整内核 Git 包或 6.18 浅历史包。只在框架请求对应文件时使用，不必都下。 |
-| `update` | 拉取 `armbian/build` 与 `armbian/os` 的 main，两个都成功后才更改下次构建版本。不更新本项目，不启动编译。 |
-| `rollback` | 下次使用最近成功构建的两个上游提交。不是无限历史撤销，也不回退本项目文件。 |
+| `fetch kernel` / `fetch shallow` | 分别预取完整内核 Git 包或 6.1 浅历史包。只在框架请求对应文件时使用，不必都下。 |
+| `update` | 拉取 `armbian/os` 的 main，保持 `armbian/build` 固定。不更新本项目，不启动编译。 |
+| `rollback` | 恢复最近成功构建使用的 `armbian/os` 提交。框架和本项目保持当前版本。 |
 | `clean` | 只清理包装脚本的临时克隆和旧配置暂存目录。不删除原始配置备份、下载分片、框架缓存、日志、镜像或任务记录。 |
 | `adopt 目录名` | 仅首次使用，接管 `build/` 下已有成功工作区；传目录名而非绝对路径。该目录被当作成功基线，不会重新验证是否能启动。 |
 
@@ -52,7 +52,7 @@ build/
 dist/                  项目最终镜像和 SHA256 校验文件
 ```
 
-`state.json` 的 `workspace` 相对 `build/` 解析，`.` 表示上述固定布局。`pins.build` 仍指官方 `armbian/build` 的提交。无需把缓存移出框架，也不要单独删除 `build/armbian` 来更新框架；请使用 `update`。
+`state.json` 的 `workspace` 相对 `build/` 解析，`.` 表示上述固定布局。`pins.build` 在新构建时自动迁移到 [与 CI 一致的 Armbian 框架](https://github.com/armbian/build/commit/fd4edc24285d3374fc99206a52dd77239f78fa8a)。旧任务或项目提交、配置、构建脚本已变化时，`resume` 会拒绝续建。先用 `cancel` 清除任务记录，再运行 `server` 或 `atv`。
 
 旧版兼容：已接管的旧工作区仍按原路径使用。仅在没有固定工作区、也没有任务记录时，才可用 `bash build-local.sh adopt atv-时间戳.随机串` 原地接管旧版成功目录（不搬迁）。切勿让旧脚本和新入口并行操作同一目录。
 
@@ -60,8 +60,8 @@ dist/                  项目最终镜像和 SHA256 校验文件
 
 两版共用一套上游 checkout、源码、rootfs、deb 与编译缓存，串行执行。每次新构建从 `os/userpatches` 和项目 `userpatches` 重新生成配置，使用相同的 CI 测试、扩展选择与打包规则。第一次替换的配置保存在 `build/local/original-userpatches`，残留输出移到 `build/local/previous-images/`。修改项目配置后应开始新构建；已有中断任务先 `cancel`。不要把需要保留的改动只写在框架生成目录里。
 
-如果网络中断，先 `status`，再 `resume`。如果日志点名 `linux-complete.git.tar`，先 `fetch kernel`；若是 `linux-shallow-6.18.git.tar`，先 `fetch shallow`。预取使用 HTTP/1.1、5 路并发、8 MiB 分片，按官方清单 SHA256 区分断点，校验整包和 tar 后再写入缓存。若清单变化，旧分片不能拼到新版里。该功能只覆盖上述 Git 包，不接管所有 APT、Docker 或 ORAS 下载。下载和缓存需在同一文件系统。
+如果网络中断，先 `status`，再 `resume`。如果日志点名 `linux-complete.git.tar`，先 `fetch kernel`；若是 `linux-shallow-6.1.git.tar`，先 `fetch shallow`。预取使用 HTTP/1.1、5 路并发、8 MiB 分片，按官方清单 SHA256 区分断点，校验整包和 tar 后再写入缓存。若清单变化，旧分片不能拼到新版里。该功能只覆盖上述 Git 包，不接管所有 APT、Docker 或 ORAS 下载。下载和缓存需在同一文件系统。
 
-版本锁定只覆盖两个上游 Git 提交，不冻结容器、软件源或 GHCR 的 latest。框架可能直接复用预编译包，不保证每次都执行内核增量编译。升级上游失败时，先 `cancel` 放弃失败任务，再 `rollback`，然后重新发起构建。
+本地固定构建框架和 OS 配置，内核跟随 `armbian/linux-rockchip` 的 `rk-6.1-rkr7.2` 分支。容器、软件源和 GHCR 的 latest 仍可能变化。框架可能直接复用预编译包，不保证每次都执行内核增量编译。升级上游失败时，先 `cancel` 放弃失败任务，再 `rollback`，然后重新发起构建。
 
-最终文件位于 `dist/版本-任务号/`，包含 `.img.xz` 与 `.img.xz.sha256`。在对应目录执行 `sha256sum -c *.sha256` 校验。内核版本沿用项目现有的 6.18.67 限制。脚本状态与代理只保存在被 Git 忽略的 `build/local/` 中。
+最终文件位于 `dist/版本-任务号/`，包含 `.img.xz` 与 `.img.xz.sha256`。在对应目录执行 `sha256sum -c *.sha256` 校验。仅接受 `vendor` 6.1.x，补丁号取自实际镜像名。脚本状态与代理只保存在被 Git 忽略的 `build/local/` 中。

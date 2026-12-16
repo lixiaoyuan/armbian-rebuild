@@ -1,110 +1,177 @@
-# 保留厂商 U-Boot 的 RockUSB Loader 支持。钩子沿用原名，实际源码目录由 BOOTDIR 指定。
+#!/usr/bin/env bash
+# Armbian uses the same arrays for the artifact hash (no checkout yet) and scripts/config.
+function custom_kernel_config__d3588() {
+	[[ ${BRANCH} == vendor && ${KERNEL_MAJOR_MINOR} == 6.1 ]] || exit_with_error 'D-3588 requires vendor 6.1' "${BRANCH} ${KERNEL_MAJOR_MINOR}"
+	opts_n+=(MALI_MIDGARD MALI_VALHALL MALI_BIFROST MALI400)
+	opts_m+=(DRM_PANTHOR)
+	opts_y+=(ANDROID_BINDER_IPC ANDROID_BINDERFS NAMESPACES USER_NS PID_NS IPC_NS UTS_NS NET_NS CGROUPS MEMFD_CREATE)
+	opts_val[ANDROID_BINDER_DEVICES]='"binder,hwbinder,vndbinder,anbox-binder,anbox-hwbinder,anbox-vndbinder"'
+}
+
+function d3588_validate_kernel() {
+	local root=$1 release=$2 opt forbidden panthor
+	local config="$root/boot/config-$release" modules="$root/lib/modules/$release"
+	[[ $release =~ ^6\.1\.[0-9]+-vendor-rk35xx$ && -s $config && -d $modules ]] || exit_with_error 'Expected vendor 6.1 config and modules' "$release"
+	if grep -E '^CONFIG_MALI(_MIDGARD|_VALHALL|_BIFROST|400)=[ym]$' "$config"; then
+		exit_with_error 'Vendor MALI driver enabled' "$config"
+	fi
+	grep -Fxq 'CONFIG_DRM_PANTHOR=m' "$config" || exit_with_error 'Expected CONFIG_DRM_PANTHOR=m' "$config"
+	for opt in ANDROID_BINDER_IPC ANDROID_BINDERFS NAMESPACES USER_NS PID_NS IPC_NS UTS_NS NET_NS CGROUPS MEMFD_CREATE \
+		ROCKCHIP_MPP_SERVICE ROCKCHIP_MPP_RKVDEC2 ROCKCHIP_MULTI_RGA DMABUF_HEAPS_SYSTEM DMABUF_HEAPS_CMA; do
+		grep -Fxq "CONFIG_${opt}=y" "$config" || exit_with_error "Expected CONFIG_${opt}=y" "$config"
+	done
+	for opt in BRIDGE VETH OVERLAY_FS RTC_DRV_HYM8563; do
+		grep -Eq "^CONFIG_${opt}=[ym]$" "$config" || exit_with_error "Missing CONFIG_${opt}" "$config"
+	done
+	grep -Fxq 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder,anbox-binder,anbox-hwbinder,anbox-vndbinder"' "$config" ||
+		exit_with_error 'Unexpected CONFIG_ANDROID_BINDER_DEVICES' "$config"
+	panthor=$(find "$modules" -name 'panthor.ko*' -print -quit)
+	[[ -s $panthor ]] || exit_with_error 'Missing panthor.ko' "$modules"
+	forbidden=$(find "$modules" \( -iname '*kbase*.ko*' -o -iname 'mali*.ko*' ! -iname 'mali-dp.ko*' ! -iname 'mali_dp.ko*' \) -print -quit)
+	[[ -z $forbidden ]] || exit_with_error 'Vendor Mali module' "$forbidden"
+}
+
+# Inspect the actual post-olddefconfig payload and keep its source revision across cache hits.
+function post_kernel_deb_callback__d3588() {
+	[[ ${artifact_deb_id} == linux-image ]] || return 0
+	# arch/arm64/boot/install.sh can omit the config if the host lacks installkernel(8).
+	local config="$package_directory/boot/config-$kernel_version_family"
+	if [[ ! -e $config ]]; then
+		install -m0644 "$kernel_work_dir/.config" "$config" || exit_with_error 'Cannot stage final kernel config'
+	fi
+	d3588_validate_kernel "$package_directory" "$kernel_version_family"
+	[[ ${KERNEL_GIT_SHA1:-} =~ ^[[:xdigit:]]{40}$ ]] || exit_with_error 'Missing kernel source revision'
+	printf '%s\n' "$KERNEL_GIT_SHA1" > "$package_directory/boot/d3588-kernel-commit"
+	display_alert 'D-3588 kernel commit' "$KERNEL_GIT_SHA1" info
+}
+
+# IMAGE_INSTALLED_KERNEL_VERSION is only the upstream version, not the full module ABI.
+function d3588_kernel_release() {
+	local -a versions=("$1"/lib/modules/*)
+	[[ ${#versions[@]} == 1 && -d ${versions[0]} && ${versions[0]##*/} =~ ^6\.1\.[0-9]+-vendor-rk35xx$ ]] ||
+		exit_with_error 'Expected exactly one vendor 6.1 kernel' "${versions[*]}"
+	printf '%s\n' "${versions[0]##*/}"
+}
+
+# Block vendor userspace before the graphics and ATV installers invoke apt.
+function pre_install_kernel_debs__d3588() {
+	mkdir -p "$SDCARD/etc/apt/preferences.d"
+	cat > "$SDCARD/etc/apt/preferences.d/d3588-no-libmali" <<'EOF'
+Package: *libmali*:any
+Pin: version *
+Pin-Priority: -1
+EOF
+}
+
+function pre_umount_final_image__d3588() {
+	local release library commit expected installed
+	local dtb=rockchip/rk3588-lz-d3588-bsp61.dtb env_file="$MOUNT/boot/armbianEnv.txt"
+	[[ $(grep '^fdtfile=' "$env_file") == "fdtfile=$dtb" && $(grep '^serialcon=' "$env_file") == serialcon=ttyS2 ]] ||
+		exit_with_error 'Unexpected fdtfile or serialcon in final image' "$env_file"
+	expected=$(sha256sum < "$EXTENSION_DIR/${dtb##*/}") || exit_with_error 'Cannot hash source DTB'
+	installed=$(sha256sum < "$MOUNT/boot/dtb/$dtb") || exit_with_error 'Cannot hash installed DTB'
+	[[ $installed == "$expected" ]] || exit_with_error 'Installed DTB mismatch' "$dtb"
+	release=$(d3588_kernel_release "$MOUNT") || exit_with_error 'Cannot determine image kernel'
+	d3588_validate_kernel "$MOUNT" "$release"
+	commit=$(cat "$MOUNT/boot/d3588-kernel-commit") || exit_with_error 'Missing D-3588 kernel provenance'
+	[[ $commit =~ ^[[:xdigit:]]{40}$ ]] || exit_with_error 'Invalid kernel commit' "$commit"
+	display_alert 'Installed D-3588 kernel' "$release $commit" info
+	local fw="$MOUNT/lib/firmware/arm/mali/arch10.8/mali_csffw.bin"
+	if [[ ! -s $fw ]]; then
+		[[ -s $fw.zst ]] && grep -Fxq CONFIG_FW_LOADER_COMPRESS_ZSTD=y "$MOUNT/boot/config-$release" ||
+			exit_with_error 'Missing Panthor G610 firmware' "$fw"
+	fi
+	# Read dpkg status directly. Include held packages, ignore removed packages with residual config.
+	awk '/^Package: / {pkg=tolower($2)} /^Status: / && $4=="installed" && pkg ~ /libmali/ {print pkg; exit 1}' \
+		"$MOUNT/var/lib/dpkg/status" || exit_with_error 'Cannot rule out installed libmali package'
+	library=$(find "$MOUNT" -xdev -iname 'libmali*.so*' -print -quit) || exit_with_error 'Cannot scan image for libmali'
+	[[ -z $library ]] || exit_with_error 'Forbidden libmali library' "$library"
+}
+
+# Override the Orange Pi board hook with the same name, retaining the family vendor source.
 function post_family_config__orangepi5plus_use_mainline_uboot() {
-	display_alert "Keeping Rockchip/Radxa Vendor U-Boot 2017.09 for full RockUSB Loader support" "${BOARD} - ${BRANCH}" "info"
+	[[ $BRANCH == vendor && $BOOTSOURCE == https://github.com/radxa/u-boot.git && $BOOTBRANCH == branch:next-dev-v2024.10 ]] ||
+		exit_with_error 'Expected Radxa vendor U-Boot' "$BRANCH $BOOTSOURCE $BOOTBRANCH"
 	declare -g BOOTDIR='u-boot-rockchip64'
-	return 0
 }
 
 function post_config_uboot_target__configure_vendor_uboot_loader() {
-	display_alert "Configuring Vendor U-Boot for Liontron D-3588 (rk3588-evb + RockUSB Loader)" "${BOARD}" "info"
-
-	[[ -f .config ]] || exit_with_error "U-Boot .config not found" "$(pwd)"
-
-	# 先删除已赋值和显式禁用两种旧配置，避免重复定义。
-	set_uboot_cfg() {
-		local key="$1" line="$2"
+	[[ -f .config ]] || exit_with_error 'U-Boot .config not found' "$PWD"
+	grep -Eq '^VERSION[[:space:]]*=[[:space:]]*2017$' Makefile && grep -Eq '^PATCHLEVEL[[:space:]]*=[[:space:]]*09$' Makefile ||
+		exit_with_error 'Expected U-Boot 2017.09' "$PWD"
+	local setting key
+	local -a settings=(
+		'DEFAULT_DEVICE_TREE="rk3588-evb"' SARADC_ROCKCHIP_V2=y DM_KEY=y ADC_KEY=y
+		USB_GADGET=y USB_GADGET_DOWNLOAD=y USB_DWC3=y USB_DWC3_GADGET=y USB_DWC3_GENERIC=y
+		'USB_GADGET_MANUFACTURER="Rockchip"' USB_GADGET_VENDOR_NUM=0x2207 USB_GADGET_PRODUCT_NUM=0x350a CMD_ROCKUSB=y
+	)
+	for setting in SARADC_ROCKCHIP=n "${settings[@]}"; do
+		key=CONFIG_${setting%%=*}
 		sed -i -E "/^(${key}=|# ${key} is not set\$)/d" .config
-		printf '%s\n' "${line}" >> .config
-	}
-
-	# U-Boot 使用与 liontron-d3588_defconfig 一致的 rk3588-evb 设备树。
-	# SARADC 通道 1 的音量加键用于进入 Loader，USB 控制器 0 须保留 OTG 模式。
-	# Orange Pi 5 Plus 的引脚分配也有冲突，例如 D-3588 用 GPIO3_B7 复位 GMAC1 PHY。
-	set_uboot_cfg CONFIG_DEFAULT_DEVICE_TREE 'CONFIG_DEFAULT_DEVICE_TREE="rk3588-evb"'
-	set_uboot_cfg CONFIG_SARADC_ROCKCHIP '# CONFIG_SARADC_ROCKCHIP is not set'
-	set_uboot_cfg CONFIG_SARADC_ROCKCHIP_V2 'CONFIG_SARADC_ROCKCHIP_V2=y'
-	set_uboot_cfg CONFIG_DM_KEY 'CONFIG_DM_KEY=y'
-	set_uboot_cfg CONFIG_ADC_KEY 'CONFIG_ADC_KEY=y'
-
-	# 启用 USB 设备端下载，并设置 Loader 枚举时使用的厂商和产品标识。
-	set_uboot_cfg CONFIG_USB_GADGET 'CONFIG_USB_GADGET=y'
-	set_uboot_cfg CONFIG_USB_GADGET_DOWNLOAD 'CONFIG_USB_GADGET_DOWNLOAD=y'
-	set_uboot_cfg CONFIG_USB_DWC3 'CONFIG_USB_DWC3=y'
-	set_uboot_cfg CONFIG_USB_DWC3_GADGET 'CONFIG_USB_DWC3_GADGET=y'
-	set_uboot_cfg CONFIG_USB_DWC3_GENERIC 'CONFIG_USB_DWC3_GENERIC=y'
-	set_uboot_cfg CONFIG_USB_GADGET_MANUFACTURER 'CONFIG_USB_GADGET_MANUFACTURER="Rockchip"'
-	set_uboot_cfg CONFIG_USB_GADGET_VENDOR_NUM 'CONFIG_USB_GADGET_VENDOR_NUM=0x2207'
-	set_uboot_cfg CONFIG_USB_GADGET_PRODUCT_NUM 'CONFIG_USB_GADGET_PRODUCT_NUM=0x350a'
-
-	# Kconfig 解析依赖后再次确认设备树选择生效。
-	make olddefconfig || exit_with_error "Failed to update Vendor U-Boot .config with olddefconfig"
-	grep -q '^CONFIG_DEFAULT_DEVICE_TREE="rk3588-evb"$' .config || exit_with_error "CONFIG_DEFAULT_DEVICE_TREE did not stick after olddefconfig"
+		if [[ $setting == *=n ]]; then printf '# %s is not set\n' "$key"; else printf 'CONFIG_%s\n' "$setting"; fi >> .config
+	done
+	make olddefconfig || exit_with_error 'Failed to resolve U-Boot configuration'
+	if grep -Eq '^CONFIG_SARADC_ROCKCHIP=[ym]$' .config; then exit_with_error 'Unexpected SARADC v1'; fi
+	for setting in "${settings[@]}"; do
+		grep -Fxq "CONFIG_$setting" .config || exit_with_error 'U-Boot option lost after olddefconfig' "$setting"
+	done
 }
 
-# Linux 默认加载 R1，同时保留基础 DTB，便于手动切回。
 function image_specific_armbian_env_ready__install_lz_dtb() {
-	local dtb="rockchip/rk3588-lz-d3588-R1.dtb"
-	local source_dtb="${EXTENSION_DIR}/${dtb##*/}"
-	local boot_dir="${SDCARD}/boot"
-	local boot_env="${boot_dir}/armbianEnv.txt"
+	local dtb=rockchip/rk3588-lz-d3588-bsp61.dtb boot_dir="$SDCARD/boot"
+	local source_dtb="$EXTENSION_DIR/${dtb##*/}" boot_env="$boot_dir/armbianEnv.txt"
+	[[ -s $source_dtb && -d $boot_dir/dtb/rockchip && -f $boot_env ]] || exit_with_error 'Missing D-3588 BSP DTB or boot environment' "$source_dtb"
+	install -m0644 -- "$source_dtb" "$boot_dir/dtb/$dtb" || exit_with_error 'Cannot install BSP DTB' "$dtb"
+	sed -i -E '/^(fdtfile|serialcon)=/d' "$boot_env"
+	printf 'fdtfile=%s\nserialcon=ttyS2\n' "$dtb" >> "$boot_env"
+	display_alert 'Selected D-3588 BSP DTB' "$dtb" info
 
-	[[ -s "${source_dtb}" ]] || exit_with_error "Custom DTB is missing or empty" "${source_dtb}"
-	[[ -d "${boot_dir}/dtb/rockchip" ]] || exit_with_error "Rockchip DTB directory is missing" "${boot_dir}/dtb/rockchip"
-	[[ -f "${boot_env}" ]] || exit_with_error "Armbian boot environment is missing" "${boot_env}"
-
-	install -m0644 "${EXTENSION_DIR}/rk3588-lz-d3588.dtb" "${boot_dir}/dtb/rockchip/rk3588-lz-d3588.dtb" || exit_with_error 'Cannot stage fallback DTB'
-	install -m 0644 -- "${source_dtb}" "${boot_dir}/dtb/${dtb}" || exit_with_error "Could not install custom DTB" "${dtb}"
-
-	# 清除旧条目，确保启动环境只指定一份设备树。
-	sed -i '/^fdtfile=/d' "${boot_env}" || exit_with_error "Could not update boot environment" "${boot_env}"
-	printf 'fdtfile=%s\n' "${dtb}" >> "${boot_env}" || exit_with_error "Could not select custom DTB" "${boot_env}"
-	display_alert "Selected custom boot DTB" "${dtb}" "info"
-
-	# 仅在启动时缺少 /dev/rtc0 的情况下，尝试重新绑定 I²C 总线 6 上的 HYM8563。
-	local rtc_svc="${SDCARD}/etc/systemd/system/rtc-hym8563-rebind.service"
-	cat <<'EOF' > "${rtc_svc}"
+	local units="$SDCARD/etc/systemd/system"
+	install -Dm0755 "$EXTENSION_DIR/rtc-hym8563-rebind.sh" "$SDCARD/usr/local/sbin/rtc-hym8563-rebind"
+	mkdir -p "$units/multi-user.target.wants"
+	cat > "$units/rtc-hym8563-rebind.service" <<'EOF'
 [Unit]
-Description=Ensure HYM8563 RTC on i2c-6@0x51 is bound
+Description=Bind D-3588 HYM8563 RTC on I2C6
 After=systemd-modules-load.service
-ConditionPathExists=!/dev/rtc0
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c "modprobe rtc-hym8563; echo 6-0051 > /sys/bus/i2c/drivers/rtc-hym8563/bind || true"
+ExecStart=/usr/local/sbin/rtc-hym8563-rebind
 
 [Install]
 WantedBy=multi-user.target
 EOF
-	mkdir -p "${SDCARD}/etc/systemd/system/multi-user.target.wants"
-	ln -sf ../rtc-hym8563-rebind.service "${SDCARD}/etc/systemd/system/multi-user.target.wants/rtc-hym8563-rebind.service"
-	display_alert "Installed HYM8563 RTC rebind service" "${BOARD}" "info"
+	ln -sf ../rtc-hym8563-rebind.service "$units/multi-user.target.wants/rtc-hym8563-rebind.service"
 }
 
-# 内核包安装后修改镜像内的 AIC8800 DKMS 源码，固定 SDIO 时钟为 25 MHz、相位为 0。
-function post_install_kernel_debs__zzz_patch_aic8800_sdio_clock() {
-	local hdr
-	hdr="$(find "${SDCARD}/usr/src" -maxdepth 8 -path "*/aic8800-sdio-*/SDIO/driver_fw/driver/aic8800/aic8800_bsp/aic_bsp_driver.h" 2>/dev/null | head -n 1)"
-	if [[ -z "${hdr}" || ! -f "${hdr}" ]]; then
-		exit_with_error "aic8800-sdio DKMS source not found in ${SDCARD}/usr/src" "${BOARD}"
+function d3588_patch_sdio_timing() {
+	local hdr=$1
+	# Radxa selects a separate 150 MHz default on V3 chips.
+	sed -i -E 's/^#define (FEATURE_SDIO_CLOCK(_V3)?)[[:space:]].*/#define \1 25000000/;s/^#define FEATURE_SDIO_PHASE[[:space:]].*/#define FEATURE_SDIO_PHASE 0/' "$hdr"
+	grep -Fxq '#define FEATURE_SDIO_CLOCK 25000000' "$hdr" && grep -Fxq '#define FEATURE_SDIO_PHASE 0' "$hdr" ||
+		exit_with_error 'Cannot patch AIC8800 SDIO timing' "$hdr"
+	if grep -q 'FEATURE_SDIO_CLOCK_V3' "$hdr"; then
+		grep -Fxq '#define FEATURE_SDIO_CLOCK_V3 25000000' "$hdr" || exit_with_error 'Cannot patch AIC8800 V3 clock' "$hdr"
 	fi
+}
 
-	display_alert "Patching aic8800-sdio FEATURE_SDIO_CLOCK=25MHz and FEATURE_SDIO_PHASE=0" "${hdr}" "info"
-	sed -i -E 's/^#define FEATURE_SDIO_CLOCK[[:space:]].*/#define FEATURE_SDIO_CLOCK 25000000/' "${hdr}"
-	sed -i -E 's/^#define FEATURE_SDIO_PHASE[[:space:]].*/#define FEATURE_SDIO_PHASE 0/' "${hdr}"
-
-	# sed 未匹配时也可能成功退出，重编译前逐项确认宏定义。
-	grep -q '^#define FEATURE_SDIO_CLOCK 25000000$' "${hdr}" || exit_with_error "Failed to patch FEATURE_SDIO_CLOCK in aic_bsp_driver.h" "${hdr}"
-	grep -q '^#define FEATURE_SDIO_PHASE 0$' "${hdr}" || exit_with_error "Failed to patch FEATURE_SDIO_PHASE in aic_bsp_driver.h" "${hdr}"
-
-	# 从目标镜像获取驱动和内核版本，避免使用构建机的内核版本。
-	local pkg_dir dkms_ver kver
-	pkg_dir="$(basename "$(echo "${hdr}" | sed 's|/SDIO/driver_fw/.*||')")"
-	dkms_ver="${pkg_dir#aic8800-sdio-}"
-	kver="$(basename "$(find "${SDCARD}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1)")"
-
-	[[ -n "${dkms_ver}" && -n "${kver}" ]] || exit_with_error "Could not determine aic8800-sdio dkms_ver (${dkms_ver}) or kver (${kver})"
-
-	chroot_sdcard dkms remove "aic8800-sdio/${dkms_ver}" --all || true
-	chroot_sdcard dkms install "aic8800-sdio/${dkms_ver}" -k "${kver}" || exit_with_error "Failed to rebuild aic8800-sdio DKMS" "${dkms_ver}"
-	display_alert "Rebuilt aic8800-sdio DKMS for ${kver}" "25MHz / phase=0" "info"
+function post_install_kernel_debs__zzz_patch_aic8800_sdio_clock() {
+	local release hdr version driver module vermagic
+	local -a sources=("$SDCARD"/usr/src/aic8800-sdio-*)
+	release=$(d3588_kernel_release "$SDCARD") || exit_with_error 'No unique AIC8800 target kernel'
+	[[ -s $SDCARD/usr/src/linux-headers-$release/Makefile ]] || exit_with_error 'Missing target headers' "$release"
+	hdr="${sources[0]}/SDIO/driver_fw/driver/aic8800/aic8800_bsp/aic_bsp_driver.h"
+	[[ ${#sources[@]} == 1 && -s $hdr ]] || exit_with_error 'Expected one aic8800-sdio DKMS source' "${sources[*]}"
+	version=${sources[0]##*/aic8800-sdio-}
+	d3588_patch_sdio_timing "$hdr"
+	chroot_sdcard dkms remove "aic8800-sdio/$version" --all || exit_with_error 'Cannot remove stale AIC8800 DKMS build'
+	chroot_sdcard dkms install "aic8800-sdio/$version" -k "$release" || exit_with_error 'AIC8800 DKMS rebuild failed' "$release"
+	local modules="$SDCARD/lib/modules/$release"
+	for driver in aic8800_bsp aic8800_fdrv aic8800_btlpm; do
+		module=$(find "$modules" \( -name "${driver}.ko*" -o -name "${driver}_sdio.ko*" \) -print)
+		[[ -s $module && $module == "$modules/updates/dkms/${driver}_sdio.ko"* ]] || exit_with_error 'Missing or conflicting AIC8800 module' "$driver $module"
+		vermagic=$(modinfo -F vermagic "$module") || exit_with_error 'Cannot inspect AIC8800 module' "$module"
+		[[ ${vermagic%% *} == "$release" ]] || exit_with_error 'Wrong AIC8800 module ABI' "$vermagic"
+	done
+	display_alert 'Rebuilt AIC8800 SDIO at 25 MHz / phase 0' "$release" info
 }

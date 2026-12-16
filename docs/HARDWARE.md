@@ -1,38 +1,108 @@
-# 硬件验收：先检查基础系统，再看 GPU
+# D-3588 刷机与分项验收
 
-[返回首页](../README.md) · [Android TV 使用与导入](WAYDROID.md) · [故障排查](TROUBLESHOOTING.md)
+[首页](../README.md) · [Android TV 16](WAYDROID.md) · [故障排查](TROUBLESHOOTING.md)
 
-## 新板先做这一步
+Server 和 ATV 共用 Debian 13、Rockchip 6.1 vendor 内核和 BSP 设备树。下表和命令给出预期结果，真机测试后再填写通过、失败或未验证。记录镜像 SHA-256、板号、启动介质、串口日志和每项结果。除特别说明外，命令在板端执行。脚本要求把仓库复制到板上，从仓库根目录运行。`ethtool`、`iw`、`bluez`、`alsa-utils` 等诊断包缺失时先补齐，缺少设备或工具时不要勾选通过。
 
-以下命令在板子的终端运行，不要求已下载仓库，也不会启动 Android TV。
+## 1. 写卡、串口和救援
+
+1. 备份现有系统和数据，保留能启动的旧卡和完整旧镜像。在下载目录对照发布页，Linux 主机执行 `sha256sum -c *.img.xz.sha256` 和 `xz -t *.img.xz`。Windows 可用 `Get-FileHash -Algorithm SHA256` 对照校验文件中的值。校验失败立即停止。
+2. 先用读卡器和支持 XZ 的写盘工具将所选镜像写到可恢复的独立 TF 卡。核对容量、序列号和目标盘，写入会覆盖整盘。启用写后校验，安全弹出。首轮不要覆盖 eMMC、SPI 或生产盘。
+3. 断电接板上调试串口，按板卡资料确认电平和针序，交叉 TX/RX、共地、不接电源脚。主机设 **1500000、8N1、无流控**，插卡上电。记录实际 U-Boot 版本、启动介质、DTB、内核和登录提示。检查 USB 键盘能输入，首次登录完成用户创建。
+4. 单独做救援演练。按板卡说明连接 USB0 OTG 数据线并按住 Recovery 上电，从串口确认进入厂商 U-Boot 的 RockUSB 下载模式。Linux 主机执行 `lsusb -d 2207:350a` 和 `rkdeveloptool ld`，应看到 **Loader**。仅有 Maskrom 或只有 VID/PID 不能算通过。不要擦除或写入，断电松键，恢复正常冷启动。Linux 启动后 USB0 应回到主机模式。
+
+若启动失败，保存串口最后输出，断电换回旧卡或恢复完整匹配镜像。不要将旧主线基础 DTB、R1 或 GPU overlay 混入 BSP。即便根分区在卡上，U-Boot 也可能来自 eMMC 或 SPI。
+
+## 2. 基础系统、供电和存储
+
+先保持 ATV、Waydroid 停止。没有仓库也可运行前五行。最后一行只读设备和驱动状态，不执行解码、不改权限。
 
 ```bash
-cat /proc/device-tree/model; echo
-uname -r
+cat /proc/device-tree/model; echo; uname -r; cat /etc/os-release
+grep -E '^(fdtfile|overlays|user_overlays)=' /boot/armbianEnv.txt
+findmnt -no SOURCE,FSTYPE /; lsblk -o NAME,SIZE,MODEL,TYPE,MOUNTPOINTS
 systemctl --failed --no-pager
-lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS
-ip -br link
-ls -l /dev/dri/by-path/
-cat /proc/asound/cards
+sudo journalctl -b -k -p warning --no-pager
+bash tools/linux/check-hardware.sh
 ```
 
-| 看哪里 | 参考结果 |
+| 项目 | 操作和通过条件 |
 |---|---|
-| 板型和内核 | `Liontron D-3588`，当前项目目标 `6.18.67-current-rockchip64` |
-| 系统和存储 | 没有失败服务，根分区位于预期介质。发现磁盘不代表已挂载。 |
-| 网络 | 正在用的网口应为 UP；其他未接线网口或 Wi-Fi 为 DOWN 不一定是故障。 |
-| 显示和音频 | 可见 GPU 渲染节点、显示控制器和对应 HDMI 声卡。枚举成功不等于能实际出图或发声。 |
+| 引导 | Liontron D-3588、Trixie、`6.1.x-vendor-rk35xx`，`fdtfile=rockchip/rk3588-lz-d3588-bsp61.dtb`，无 GPU overlay。确认串口与实际根盘一致，无异常失败服务。 |
+| 电源、CPU | `lscpu` 显示 8 核在线。查看 `/sys/class/thermal/thermal_zone*/temp`，负载变化时温度合理。若已开放 debugfs，读 `sudo cat /sys/kernel/debug/regulator/regulator_summary` 核对 RK806、大核和 GPU 供电。冷启动、重启、正常关机检查电源保持、按键和 LED。检查 `ls /sys/class/{watchdog,iio}/` 和 ADC 键事件，不触发看门狗复位。 |
+| TF、eMMC、SDIO | `sudo journalctl -b -k | grep -Ei 'mmc|sdio'`，核对设备类型、TF 检测、SDR104、eMMC HS400 ES 和 SDIO。高速模式要用支持的介质，必要时读 `sudo cat /sys/kernel/debug/mmc*/ios`。禁止拔出运行中的根盘。 |
+| SATA、USB | 分别接已知正常的 SATA 盘、USB2 和 USB3 存储，`lsusb -t` 核对主机和速度，`lsblk -f` 查文件系统。在各测试盘已有挂载点用 `findmnt -T` 确认来源，再复制测试文件、`sync`、重读并用 `sha256sum` 对照原件。检查无 I/O 错误或掉盘。 |
+| PCIe、工控 | `lspci -nnk` 查 RTL8111。装有 Mini PCIe 4G 模块时检查供电、复位后 USB/PCIe 枚举和拨号。`i2cdetect -l` 查 I²C1/5/6/7，不盲扫总线。按电平接回环测试 UART0/3/7/8，保留 UART2 控制台和 UART9 蓝牙。`sudo evtest` 选择红外和按键逐个核对输入。CAN1 默认关闭。 |
 
-如果是 Server 版且不使用图形界面，可以先停在这里。若新装的是 ATV 版，确认基础系统正常后可直接去 [首次导入](WAYDROID.md)。
+## 3. 网络、蓝牙和 RTC
 
-## 需要进一步检查时
+- **两个网口分开测。** `ip -br link` 查实际接口，`ethtool -i 接口名` 区分 GMAC1 和 PCIe RTL8111。逐口接千兆交换机，检查 `ethtool 接口名` 的速度和双工，取得地址后执行 `ping -I 接口名 -c 10 网关地址`。拔插后应重新协商，有条件用同网段 `iperf3` 双向传输，检查 `ip -s link` 无持续丢包。
+- **AIC8800 Wi-Fi。** `dkms status` 核对运行内核，`lsmod | grep -i aic`、`iw dev`、`nmcli device wifi list` 查 SDIO 驱动、固件和扫描。确认构建使用 25 MHz、phase 0，连接测试热点后用无线接口单独 ping，重启验证重连。检查日志无 SDIO 超时。
+- **蓝牙。** `readlink -f /sys/class/tty/ttyS4/device/of_node` 应指向 UART9 的 `serial@febc0000`。运行 `rfkill list`、`bluetoothctl show` 和 `bluetoothctl --timeout 15 scan on`，与已知遥控器配对，实际测试方向键和重连。只出现串口无法证明 RTS/CTS 和 HCI 通信正常。
+- **RTC。** `readlink -f /sys/class/rtc/rtc0/device` 应落在 `6-0051`，`cat /sys/class/rtc/rtc0/name` 对应 HYM8563，`sudo hwclock -r -f /dev/rtc0` 可读。查看 `journalctl -b -u rtc-hym8563-rebind`，直接绑定时允许跳过服务。装好电池后断网断电几分钟，冷启动后在联网对时前核对 RTC 时间增量。检查唤醒配置，具备本地恢复条件时再单测休眠唤醒。
 
-下面的脚本需要**在板子上有仓库副本**，从仓库根目录执行，不是 Windows 命令。原始 DTB 且 ATV 已停止时执行 `bash tools/linux/check-hardware.sh base`。它要求对应内核，检查设备绑定，不播放视频。
+## 4. 双 HDMI、模拟音频和图形
 
-用普通用户执行 `bash tools/linux/check-gpu.sh gbm`。如果 Weston 已在运行，用同一用户执行 `bash tools/linux/check-gpu.sh wayland`。参考渲染器为 `Mali-G610 MC4 (Panfrost)`，Vulkan 驱动为 `panvk`。需要手动测试全屏动画时看 [Weston 说明](../userpatches/extensions/d3588-graphics/README.md)。
+逐次只接一个 HDMI 输出，再双接。执行 `grep . /sys/class/drm/*HDMI*/status`、`aplay -l` 和 `cat /proc/asound/cards`。单接应对应正确的 connected 端口，双接时 kiosk 优先 HDMI-A-1。分别以低音量执行 `speaker-test -D plughw:CARD=实际卡名,DEV=实际设备号 -c 2 -t wav -l 1`，核对两路 HDMI 的左右声道。另测 I²C7 `7-0011` 的 ES8388、扬声器、耳机插拔切换和录放音，记录串音或爆音。
 
-## 只给驱动维护者
+普通用户从活动 TTY 启动，先查后台渲染，再查 Weston 日志。`id` 应有 `video`、`render` 权限。
 
-项目保留厂商 U-Boot 和 RockUSB、RTC HYM8563 重绑定、AIC8800 SDIO 25 MHz / phase 0 以及蓝牙 UART 配置。板级 DTS 旧注释里的 AP6212 不是当前构建选择，具体以驱动绑定为准。无线、蓝牙、遥控器和实际听音要分别验收。
+```bash
+bash tools/linux/check-gpu.sh gbm
+d3588-weston
+```
 
-**只有一块 eMMC 时，不要运行视频硬解实验。** `tools/linux/check-video.sh` 需要独立 SD 根分区、明确的实验模式及 `--isolated-lab`；根分区在 SD 不代表启动固件也在 SD。需要 GStreamer 1.26 tools、base、good、bad 及 v4l2codecs。R1/R2 仅测 AVC、HEVC、VP9；A1 仅测 AV1。脚本核对合成样片、输出字节数及 MD5，硬件中断增量仍需人工核对。`request-probe.c` 只探测 Android ARM64 接口。
+保持 Weston 运行，用相同用户从 SSH 执行以下命令。全屏动画用 Ctrl+C 结束后再测 Vulkan，完成后回本地退出 Weston，换 HDMI 口复测。
+
+```bash
+export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-0
+bash tools/linux/check-gpu.sh wayland
+weston-simple-egl -f
+icd=$(find /usr/share/vulkan/icd.d -name 'panfrost_icd*.json' -print -quit)
+test -n "$icd" && VK_DRIVER_FILES="$icd" vkcube-wayland
+```
+
+检查 `journalctl -b -k | grep -Ei 'panthor|csf|firmware|gpu fault'`，应由 Panthor 绑定，CSF 固件加载无错误，无 kbase、`/dev/mali*` 或 libmali。Weston 的 `GL renderer` 和 EGL ES 都要显示 Mali-G610 / Panfrost，Vulkan 同一 GPU 要配对 `panvk`。确认目标屏出图且动画持续流畅。仅列出另一个软件 ICD 可以接受，实际选择 llvmpipe、softpipe、Pixman 或 SwiftShader 均不通过。若仅有 `vkcube`，按 `vkcube --help` 指定 Wayland 后端；没有可用客户端则记录 Vulkan 枚举通过、实际绘制未验证。
+
+## 5. Linux MPP 和 RGA 实测
+
+**仅用独立、可恢复的 SD 根盘。只有一块 eMMC 时跳过并记未验证。** 退出 Weston，停止 ATV、Waydroid 及其他视频负载，保留串口日志。`bash tools/linux/preflight.sh` 可直接检查驱动、MMU、`/dev/mpp_service`、`/dev/rga` 和 DMA heaps。预检通过只代表已枚举绑定。
+
+实际任务需要 Python 3 和含 Rockchip 支持的 Linux FFmpeg。可按 [Jellyfin Debian 官方安装说明](https://jellyfin.org/docs/general/installation/linux/) 只配置签名 APT 仓库，确认发行版为 trixie、架构 arm64，再执行下面命令。无需安装媒体服务器。先检查模拟安装结果，若要求引入 libmali、替换 Mesa 或内核则停止。也可使用已有的 [ffmpeg-rockchip](https://github.com/nyanmisaka/ffmpeg-rockchip)，把 `FFMPEG` 改成相应可执行文件的绝对路径。
+
+```bash
+apt-cache policy jellyfin-ffmpeg7
+apt-get -s install --no-install-recommends python3 jellyfin-ffmpeg7
+sudo apt-get install --no-install-recommends python3 jellyfin-ffmpeg7
+export FFMPEG=/usr/lib/jellyfin-ffmpeg/ffmpeg
+"$FFMPEG" -hide_banner -decoders | grep h264_rkmpp
+"$FFMPEG" -hide_banner -filters | grep scale_rkrga
+ls -l /dev/{mpp_service,rga,dma_heap/system,dma_heap/system-uncached}
+bash tools/linux/check-video.sh mpp --isolated-lab
+bash tools/linux/check-video.sh rga --isolated-lab
+sudo journalctl -b -k | grep -Ei 'rkvdec|mpp|rga|iommu|timeout|fault'
+```
+
+普通用户需要相应设备的读写权限，不要用 root 跑任务或全局放宽权限。缺少工具、权限、匹配 IRQ 时记未验证。脚本核对样片 SHA-256，单次 FFmpeg 限时 25 秒。不自动回退软件解码或缩放。
+
+- **MPP** 指定 `h264_rkmpp` 解码仓库 H.264 样片，核对 I420 输出 8,294,400 字节和参考 MD5，要求 RKVDEC 中断增长。该样片不能证明 HEVC、VP9、AV1 或双核并行性能。
+- **RGA** 用 `scale_rkrga` 将 640×360 NV12 灰条缩至 320×180，回读 86,400 字节，核对明暗分布和色度，仅容许交界处插值，要求 RGA 中断增长。
+- 两项都要确认没有新增 IOMMU fault、超时、复位或挂死。保留日志，异常时停止后续负载。旧 R1/R2/A1 主线实验不适用于此镜像。
+
+## 6. ATV 离线导入、启停和重启
+
+Server 跳过此项。ATV 先确认 UID 1000、音频和图形组权限、可用空间和 HDMI。按[导入指南](WAYDROID.md)把 Android 16 system 和 vendor 两个原名 ZIP 放在板上 `~/atv`。仅首次初始化执行导入。
+
+```bash
+sudo atv import --verify "$HOME/atv"
+sudo atv import "$HOME/atv"
+sudo atv start
+sudo atv status
+sudo atv log
+findmnt -t binder,cgroup2
+ip -br link
+sudo atv stop
+sudo atv status
+```
+
+核对两包校验、容器 `RUNNING`、Binder 设备、网桥和网络、Android 版本、SurfaceFlinger GLES、全屏操作及实际 HDMI 声音。停止后容器应退出、恢复原终端及设备权限。再启动确认应用数据保留。默认重启后应能手动启动且无需再次导入。要测自启，在可中断时 `sudo atv enable` 后重启，检查 `sudo atv status`、画面、声音和网络，再用 `sudo atv disable`、`sudo atv stop` 恢复默认行为。Linux 验收不能证明 Android 硬解，本阶段不验收 Android Codec2 或 rkmpp。

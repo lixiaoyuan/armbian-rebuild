@@ -1,6 +1,6 @@
 # D-3588 Armbian 构建与 Android TV 安装
 
-本项目以 Orange Pi 5 Plus 为构建基板，为 Liontron D-3588（RK3588）生成 Debian 13 Trixie ARM64 镜像。两版共用内核、板级修复和图形环境，每次构建一个版本。**可以直接构建 ATV，无需先生成 Server 镜像。**
+本项目以 Orange Pi 5 Plus 为构建基板，为 Liontron D-3588（RK3588）生成 Debian 13 Trixie ARM64 镜像。两版共用 Rockchip 6.1 BSP、Panthor、Mesa 和 Weston，每次构建一个版本。**可以直接构建 ATV，无需先生成 Server 镜像。**
 
 - **Server** 适合运行 Linux 服务或自行配置图形应用。预装 Mesa 和 Weston，默认进入命令行。
 - **ATV** 在相同配置上增加 Waydroid、LXC、音频服务和 `atv` 管理工具。刷机后还需[导入 Android TV 镜像](#刷机后安装-android-tv)。
@@ -18,7 +18,7 @@ bash build-local.sh server
 bash build-local.sh atv
 ```
 
-两个版本共用工作区和缓存，需串行执行。成功后进入 `dist/server-<任务号>/` 或 `dist/atv-<任务号>/`，执行 `sha256sum -c *.sha256` 校验镜像。文件名按北京时间的打包日期生成，例如 `D3588-Trixie-ATV-6.18.67-20261215.img.xz`。
+两个版本共用工作区和缓存，需串行执行。成功后进入 `dist/server-<任务号>/` 或 `dist/atv-<任务号>/`，执行 `sha256sum -c *.sha256` 校验镜像。文件名按北京时间的打包日期生成，例如 `D3588-Trixie-ATV-6.1.172-20261216.img.xz`。
 
 构建中断时，先运行 `bash build-local.sh status` 查看任务，再用 `bash build-local.sh resume` 继续。若已修改项目配置且想重新准备，先用 `bash build-local.sh cancel` 放弃中断任务记录，再发起新构建。`cancel` 保留缓存和文件，不能停止正在运行的进程。代理、预取、更新与回退见 [本地构建命令速查](docs/local-build.md)。
 
@@ -45,12 +45,12 @@ flowchart TD
     I --> K["Actions 产物和 GitHub Releases"]
 ```
 
-本地首次构建记录 `armbian/build` 和 `armbian/os` 的提交号。后续构建沿用这两个版本，`update` 可更新下次构建使用的提交。软件源和容器镜像仍可能变化。Actions 每次独立检出上游仓库，不读取本地版本记录。
+本地和 CI 共用[固定的构建框架](docs/BUILD.md)。本地 `update` 更新 `armbian/os`。内核跟随 `rk-6.1-rkr7.2`，实际补丁号可能变化，镜像内的 `/boot/d3588-kernel-commit` 记录源码提交。
 
 | 本地阶段 | 主要操作 | 中断后如何继续 |
 | --- | --- | --- |
 | `prepare_build()` | 按需安装构建依赖，运行自检。先复制 `armbian/os` 的 `userpatches/`，再用本项目的同名文件覆盖，最后替换框架配置并隔离旧镜像。 | 重新准备配置和扩展列表。 |
-| `compile_image()` | 检查 U-Boot 下载缓存，调用 Armbian 框架。两版都使用 `BOARD=orangepi5-plus`、`BRANCH=current`、`RELEASE=trixie`、`BUILD_DESKTOP=no`、`BUILD_MINIMAL=no`，仅 `ENABLE_EXTENSIONS` 不同。 | 用已保存的扩展列表重新调用框架。由框架判断能否复用内核、DEB 和根文件系统缓存。 |
+| `compile_image()` | 检查 U-Boot 下载缓存，调用 Armbian 框架。两版都使用 `BOARD=orangepi5-plus`、`BRANCH=vendor`、`RELEASE=trixie`、`BUILD_DESKTOP=no`、`BUILD_MINIMAL=no`，仅 `ENABLE_EXTENSIONS` 不同。 | 用已保存的扩展列表重新调用框架。由框架判断能否复用内核、DEB 和根文件系统缓存。 |
 | `package_image()` | 要求输出目录中恰好有一个 `.img.xz`，检查文件名中的内核版本，执行 `xz -t`，移动并重命名镜像，生成和验证 SHA256。 | 若唯一镜像已移入目标目录，检查压缩包并补全缺失的校验文件。 |
 
 默认工作区中，`build/armbian/` 保存编译框架，`build/os/` 保存上游配置，`build/local/state.json` 记录固定版本和未完成阶段。**修改配置请编辑仓库根目录下的 [userpatches](userpatches/)**，新构建会替换 `build/armbian/userpatches/` 中的内容。
@@ -62,7 +62,7 @@ Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepa
 | 扩展 | 启用版本 | 作用与源码入口 |
 | --- | --- | --- |
 | `radxa-aic8800` | 两版 | Armbian 上游扩展，按[板级配置](userpatches/config-opi5plus.conf)安装 AIC8800 SDIO 驱动并配置蓝牙。 |
-| `custom-lz-dtb` | 两版 | [板级钩子](userpatches/extensions/custom-lz-dtb/custom-lz-dtb.sh)选择厂商 U-Boot，配置 Loader，修正 SDIO 参数并重编 DKMS，安装两份 DTB 和 RTC 服务。 |
+| `custom-lz-dtb` | 两版 | [板级钩子](userpatches/extensions/custom-lz-dtb/custom-lz-dtb.sh)选择厂商 U-Boot，配置 Loader，修正 SDIO 参数并重编 DKMS，安装 BSP 专用 DTB 和 RTC 服务。 |
 | `d3588-graphics` | 两版 | [图形钩子](userpatches/extensions/d3588-graphics/d3588-graphics.sh)在目标根文件系统中运行[安装脚本](userpatches/extensions/d3588-graphics/install-graphics.sh)，部署 [Weston 启动器](userpatches/extensions/d3588-graphics/d3588-weston)和[全屏配置](userpatches/extensions/d3588-graphics/weston-waydroid.ini)。见[上板验收步骤](userpatches/extensions/d3588-graphics/README.md)。 |
 | `d3588-atv` | 仅 ATV | [ATV 钩子](userpatches/extensions/d3588-atv/d3588-atv.sh)复制管理工具和配置，在目标系统内运行[依赖安装脚本](userpatches/extensions/d3588-atv/install-atv.sh)。默认关闭自启，刷机后再初始化 Android。 |
 
@@ -70,20 +70,20 @@ Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepa
 
 - **配置引导程序**。`post_family_config` 选择厂商 U-Boot，`post_config_uboot_target` 调整按键、USB 和 Loader 选项。此处使用 `rk3588-evb` 作为 U-Boot 自身的设备树。
 - **安装内核包后**。`post_install_kernel_debs` 阶段安装图形环境、按版本安装 ATV 依赖，并将 AIC8800 SDIO 时钟和相位改为 25 MHz、0，针对目标内核重编 DKMS 模块。
-- **写入启动环境**。`image_specific_armbian_env_ready` 将 Linux 的 `fdtfile` 指向 R1 DTB，同时保留基础 DTB 供手动回退。此阶段还会安装 HYM8563 RTC 重新绑定服务。
+- **写入启动环境**。`image_specific_armbian_env_ready` 将 Linux 的 `fdtfile` 指向 BSP 专用 DTB，回退须刷回完整旧镜像。此阶段还会安装 HYM8563 RTC 重新绑定服务。
 
 ## 关键文件
 
 | 要做的事 | 从哪里看起 |
 | --- | --- |
 | 调整本地构建、下载或恢复策略 | [本地调度](tools/local/build.py)管理版本、任务和缓存。[gitball.py](tools/local/gitball.py)负责预取 U-Boot 或内核 Git 包。 |
-| 修改内核、镜像源或蓝牙串口 | [config-opi5plus.conf](userpatches/config-opi5plus.conf)指定 `v6.18.67`、TUNA 镜像源、内核头文件和蓝牙 UART `/dev/ttyS4`。升级内核时同步检查[打包脚本](tools/ci/package.sh)、[测试样例](tools/ci/test.sh)和[发布工作流](.github/workflows/build-armbian.yml)中的版本限制。 |
+| 修改内核、固件或蓝牙串口 | [config-opi5plus.conf](userpatches/config-opi5plus.conf)指定 `vendor`、完整固件、内核头文件和蓝牙 UART `/dev/ttyS4`。升级内核时同步检查[打包脚本](tools/ci/package.sh)、[测试样例](tools/ci/test.sh)和[发布工作流](.github/workflows/build-armbian.yml)中的版本限制。 |
 | 新增插件或改变版本组合 | 在 [extensions](userpatches/extensions/) 中放置扩展，由 [prepare.sh](tools/ci/prepare.sh) 选择启用版本，并在[离线自检](tools/ci/test.sh)中覆盖两个变体。 |
-| 更新设备树 | [板级 DTS](dts/rk3588-lz-d3588.dts)、[基础 DTB](userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588.dtb) 和 [R1 DTB](userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb) 由 [STABLE.sha256](dts/STABLE.sha256) 校验。构建直接安装仓库中的二进制，单改 DTS 不会生成新镜像所用的 DTB。 |
+| 更新设备树 | 按 [BSP 编译说明](dts/README.md)同步更新 DTS、DTB 和 [STABLE.sha256](dts/STABLE.sha256)。构建直接安装仓库中的二进制。 |
 | 排查 Android 导入 | [manifest.json](userpatches/extensions/d3588-atv/manifest.json)记录两个 ZIP 的文件名、哈希和解压后大小。[import.py](userpatches/extensions/d3588-atv/import.py)校验并导入镜像，初始化 Waydroid，安装[解码器配置](userpatches/extensions/d3588-atv/media_codecs.xml)。 |
 | 排查 ATV 启停 | [systemd 服务](userpatches/extensions/d3588-atv/d3588-atv.service)调用 [atv](userpatches/extensions/d3588-atv/atv) 的 `_up` 和 `_down`，管理 HDMI 音频、容器、tty8、Weston 和 Android 会话，停止时恢复宿主机状态。 |
 
-在装有 `dtc`、`fdtoverlay`、`rsync`、`xz` 和 Python 3 的 Linux 环境中，可从仓库根目录运行 `bash tools/ci/test.sh`。它用临时目录测试两版配置、设备树、部分安装钩子、[ZIP 导入校验](tools/ci/test-import.py)和打包规则。完整镜像构建、启动和硬件验收仍需单独进行。
+在装有 `dtc`、`rsync`、`xz` 和 Python 3 的 Linux 环境中，可从仓库根目录运行 `bash tools/ci/test.sh`。它用临时目录测试两版配置、设备树、部分安装钩子、[ZIP 导入校验](tools/ci/test-import.py)和打包规则。完整镜像构建、启动和硬件验收仍需单独进行。
 
 ## 版本对照
 
@@ -91,28 +91,23 @@ Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepa
 
 | 功能 | `server` | `atv` |
 | --- | --- | --- |
-| 基础系统 | Debian 13 Trixie ARM64 命令行，无完整桌面；指定 Linux `v6.18.67`，安装内核头文件 | 同 Server |
-| 启动与设备树 | Vendor U-Boot 2017.09、RockUSB Loader 支持；默认加载 `rk3588-lz-d3588-R1.dtb`，保留原树回退 | 同 Server |
-| Wi-Fi 与蓝牙 | AIC8800 SDIO 驱动，时钟改为 25 MHz、Phase 改为 0 后重编 DKMS；蓝牙 UART 配置为 `/dev/ttyS4` | 同 Server |
+| 基础系统 | Debian 13 Trixie ARM64 命令行，无完整桌面；使用 Linux `6.1.x-vendor-rk35xx`，安装内核头文件 | 同 Server |
+| 启动与设备树 | Vendor U-Boot 2017.09、RockUSB Loader 支持；默认加载 `rk3588-lz-d3588-bsp61.dtb` | 同 Server |
+| Wi-Fi 与蓝牙 | AIC8800 SDIO 驱动，时钟改为 25 MHz、Phase 改为 0 后重编 DKMS；蓝牙 UART9m0 通过串口别名映射到 `/dev/ttyS4` | 同 Server |
 | HYM8563 RTC | 启动时若缺少 `/dev/rtc0`，服务尝试重新绑定 RTC | 同 Server |
 | GPU 驱动与检测 | Mesa Backports（26.1.6 起）、Panfrost / PanVK，预装 `mesa-utils` 和 `vulkan-tools` | 同 Server |
-| Weston Kiosk 全屏 | `d3588-weston` 动态识别 DRM 显示控制器，手动启动 | `atv start` 会启动 Weston，需连接 HDMI-A-1 |
+| Weston Kiosk 全屏 | `d3588-weston` 动态识别 DRM 显示控制器，手动启动 | `atv start` 会启动 Weston，自动选择已连接的 HDMI，优先 HDMI-A-1 |
 | Waydroid、LXC | 不预装 | 构建时预装，刷机后无需再用 `apt` 安装 |
-| PipeWire、WirePlumber 与 HDMI 音频 | 不配置 ATV 音频 | 预装音频组件；启动 ATV 时尝试将 HDMI0 设为默认输出，不可用时保留原输出 |
+| PipeWire、WirePlumber 与 HDMI 音频 | 不配置 ATV 音频 | 预装音频组件；启动 ATV 时按已连接端口选择 HDMI 音频，不可用时保留原输出 |
 | Android TV 16 离线初始化 | 不提供导入工具 | 手动上传两个 ZIP；`atv import` 校验、解压并初始化 Waydroid |
 | H.264 / H.265 解码器注册 | 不适用 | 导入时写入 `media_codecs.xml`，注册 FFmpeg 解码器；不等于已启用 RK3588 硬解 |
 | `atv` 命令与 `d3588-atv.service` | 不安装 | 支持启停、重启、状态和日志；默认不自启，初始化后可用 `sudo atv enable` 开启、`sudo atv disable` 关闭开机自启 |
 
-### 两个版本的设备树和可选工具
+### 刷机前后核对
 
-下一阶段见 [P2.4 · Waydroid Android 16 RKVDEC 硬解适配计划](docs/superpowers/plans/2026-12-15-p2.4-rkvdec.md)。离线镜像与样片已校验，容器访问、原生解码和 Codec2 应用播放均待板端验证。
+上游 vendor 默认还启用了厂商 Mali 驱动。项目要求 `CONFIG_DRM_PANTHOR=m`，关闭 Midgard、Bifrost、Valhall 和 Mali400，并检查成品内核、模块和根文件系统，禁止 `mali_kbase` 和 `libmali`。G610 仍需要 CSF 微控制器固件。CLI 镜像直接使用板级 Panthor 节点，无需桌面 overlay。
 
-| 项目 | 当前状态 |
-| --- | --- |
-| P0 Journal 持久化、Netconsole | 两版均未接入 P0 持久化配置和板端发送程序；Windows 接收程序在电脑端运行。`atv log` 能查看日志，不代表已开启跨重启持久化。 |
-| D-3588 DTS 源码 | [R1 板级 DTS](dts/rk3588-lz-d3588.dts) 与 [实测 DTB](userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb) 配套，构建使用固定二进制。 |
-| RKVDEC R1/R2、AV1 IOMMU A1 | server、atv 默认 R1；R2 和 A1 仍仅供实验。Linux 短片硬解已通过；现有 Android 16 仍为软件解码，见 [Android 实测](docs/P2.3-ANDROID16.md)。 |
-| 专用检测脚本和视频样片 | [tools/linux](tools/linux/) 已收录 `check-gpu.sh`、`check-hardware.sh`、`check-video.sh`、探测源码和样片，未自动复制到镜像。 |
+先在独立 SD 卡上按[硬件验收步骤](docs/HARDWARE.md)检查供电、网络、RTC、双 HDMI、GPU 和 Linux MPP/RGA。[板端工具和样片](tools/linux/)需自行复制到板上。旧主线 R1/R2、A1 和 P2 实验仅供历史参考，不能用旧 DTB 启动 BSP。Android 继续使用原有两个 ZIP 和解码器配置，本阶段不引入 Android rkmpp 或 Codec2 改造。
 
 ## 刷机后安装 Android TV
 

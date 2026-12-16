@@ -1,3 +1,2 @@
-f891f721441327d4234427cc8383b959812a22787cda1a256888b0e6fc115b31  userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588.dtb
-128a1ef6bedfcf2edbb15df4e674922865817f1a2bd6d9c03a7c0f95bf827d12  userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb
-31496fe75b3b79f2465bd5117c92de4f7da5868de2dbf7dcd892d420914f36f6  dts/rk3588-lz-d3588.dts
+eab110b91e518bc2a26d733b06889943a38449fd1a1879183531341079b5f0bf  dts/rk3588-lz-d3588-bsp61.dts
+7837b0578aa240c17e2d80bb6fa56aad07b422877964cd58ce9cf4b69b07970f  userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-bsp61.dtb

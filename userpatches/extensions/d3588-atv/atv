@@ -57,20 +57,25 @@ up() {
     return 1
   }
 
-  # 开机时 HDMI 连接状态可能比服务晚几秒就绪。
+  # 开机时 HDMI、Panthor 节点可能比服务晚几秒就绪。
+  . /usr/local/lib/d3588-graphics/display.sh
+  local display card connector render port sink
   for i in {1..15}; do
-    grep -qsx connected /sys/class/drm/card*-HDMI-A-1/status && break
+    display=$(d3588_display /sys/class/drm) && break
     sleep 1
   done
-  grep -qsx connected /sys/class/drm/card*-HDMI-A-1/status || {
-    echo 'Connect HDMI-A-1 first'
+  read -r card connector render <<<"$display"
+  [[ -n $connector && -c /dev/dri/$card && -c /dev/dri/$render ]] || {
+    echo 'Check Rockchip DRM, HDMI connection and Panthor render node'
     return 1
   }
+  port=$(( ${connector##*-} - 1 ))
+  echo "Selected $card $connector $render, looking for HDMI$port audio"
 
   # 保存虚拟终端、IP 转发和设备权限。快照完整后才写入 owned，允许停止钩子清理。
   fgconsole >"$r/vt"
   cat /proc/sys/net/ipv4/ip_forward >"$r/forward"
-  for f in /dev/dri/renderD* /dev/video* /dev/fb* /dev/dma_heap/* /dev/{binder,hwbinder,vndbinder}; do
+  for f in /dev/dri/renderD* /dev/video* /dev/fb* /dev/dma_heap/* /dev/{,anbox-}{binder,hwbinder,vndbinder}; do
     if [[ -c $f ]]; then
       stat -Lc '%a %t:%T %n' "$f"
     fi
@@ -80,11 +85,14 @@ up() {
   # HDMI 音频设备可能延迟出现，切换失败时保留当前输出。
   a systemctl --user start pipewire pipewire-pulse wireplumber
   for i in {1..10}; do
-    a pactl set-default-sink alsa_output.platform-hdmi0-sound.stereo-fallback && break
+    if sink=$(a pactl list sinks | awk -v port="$port" -f /usr/local/lib/d3588-atv/hdmi-sink.awk) &&
+      a pactl set-default-sink "$sink"; then
+      break
+    fi
     sleep 1
   done
-  if [[ $(a pactl get-default-sink) != alsa_output.platform-hdmi0-sound.stereo-fallback ]]; then
-    echo 'Warning: HDMI0 is unavailable, keeping existing audio sink' >&2
+  if [[ -z $sink || $(a pactl get-default-sink) != "$sink" ]]; then
+    echo "Warning: HDMI$port is unavailable, check the current audio sink" >&2
   fi
 
   # 让 Weston 通过 logind 在 tty8 获取显示设备，等套接字就绪后再启动会话。
@@ -94,7 +102,7 @@ up() {
     -p "User=$user" -p PAMName=login -p TTYPath=/dev/tty8 \
     -p StandardInput=tty -p StandardOutput=journal -p StandardError=journal \
     -p TimeoutStopSec=5 -E XDG_RUNTIME_DIR=/run/user/1000 -E LIBSEAT_BACKEND=logind \
-    /usr/local/bin/d3588-weston
+    -E "D3588_DISPLAY=$display" /usr/local/bin/d3588-weston
   for i in {1..15}; do
     [[ -S /run/user/1000/wayland-0 ]] && break
     sleep 1
@@ -147,7 +155,7 @@ down() {
   done <"$r/modes"
 
   # 启动前未记录的 Binder 节点仅允许属主读写。
-  for f in /dev/{binder,hwbinder,vndbinder}; do
+  for f in /dev/{,anbox-}{binder,hwbinder,vndbinder}; do
     if [[ -c $f ]] && ! grep -qF " $f" "$r/modes"; then
       chmod 600 "$f"
     fi

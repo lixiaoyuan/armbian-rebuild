@@ -39,5 +39,8 @@ dpkg-query -W weston "${mesa[@]}"
 
 # 确认全屏外壳、Vulkan 驱动描述和板上验收工具均已安装。
 test -f /usr/lib/aarch64-linux-gnu/weston/kiosk-shell.so
-test -f /usr/share/vulkan/icd.d/panfrost_icd.json
+# Debian 多架构构建也可能在 ICD 文件名中带架构后缀。
+test -f /usr/lib/aarch64-linux-gnu/libvulkan_panfrost.so
+test -f /usr/share/vulkan/icd.d/panfrost_icd.json ||
+    test -f /usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 test -x /usr/bin/weston-simple-egl

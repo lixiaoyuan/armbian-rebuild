@@ -36,11 +36,11 @@ sha256sum -c dts/STABLE.sha256
 #   - custom-lz-dtb  : 安装 D-3588 设备树、配置 Vendor U-Boot、修复 RTC 与 SDIO 时钟
 #   - d3588-graphics : 安装 Mesa Backports GPU 加速与 Weston 全屏环境
 extensions="radxa-aic8800,custom-lz-dtb,d3588-graphics"
-dtb_file="rk3588-lz-d3588-R1.dtb"
+dtb_file="rk3588-lz-d3588-bsp61.dtb"
 
 case "$variant" in
     server)
-        # 标准 Server 版：使用默认扩展列表和稳定版 R1 DTB
+        # 标准 Server 版：使用默认扩展列表和 BSP DTB
         ;;
     atv)
         # Android TV 版：额外启用 Waydroid / ATV 容器扩展
@@ -54,11 +54,12 @@ esac
 
 # --- 3. 同步 userpatches 到构建目录 -------------------------------------------
 mkdir -p "$build_dir/userpatches"
-rsync -a userpatches/ "$build_dir/userpatches/"
+rsync -a --exclude=/extensions/custom-lz-dtb/rk3588-lz-d3588.dtb \
+    --exclude=/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb userpatches/ "$build_dir/userpatches/"
 
 # --- 4. 输出校验信息与 GitHub Actions 步骤变量 ---------------------------------
 custom_dtb_dir="$build_dir/userpatches/extensions/custom-lz-dtb"
-sha256sum "$custom_dtb_dir/$dtb_file"
+cmp "userpatches/extensions/custom-lz-dtb/$dtb_file" "$custom_dtb_dir/$dtb_file"
 
 {
     echo "extensions=$extensions"

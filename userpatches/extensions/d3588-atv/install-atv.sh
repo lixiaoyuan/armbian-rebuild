@@ -16,7 +16,7 @@ if ! apt-cache madison waydroid | grep 'trixie-backports/' >/dev/null; then
 fi
 
 apt-get -y --no-remove --no-install-recommends -o Acquire::Retries=3 install \
-  waydroid/trixie-backports lxc dnsmasq-base pipewire-audio wireplumber \
+  waydroid/trixie-backports lxc dnsmasq-base iproute2 iptables pipewire-audio wireplumber \
   pulseaudio-utils alsa-utils dbus-user-session libpam-systemd kbd procps python3
 
 # 离线禁用自启，容器和音频服务由 atv start 按需启动。
@@ -34,7 +34,7 @@ for unit in filter-chain.service pipewire-pulse.service pipewire.service wireplu
 done
 
 # 构建时检查板上启停流程依赖的命令。
-for cmd in waydroid lxc-attach lxc-info runuser fgconsole chvt pactl systemd-run; do
+for cmd in waydroid lxc-attach lxc-info runuser fgconsole chvt pactl systemd-run ip iptables dnsmasq; do
   command -v "$cmd"
 done
 dpkg-query -W waydroid lxc pipewire wireplumber

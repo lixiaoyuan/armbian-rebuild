@@ -1,7 +1,6 @@
 """Verify the two pinned local ZIPs; initialize a fresh ATV system only."""
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -78,7 +77,7 @@ def initialize():
             out.write((HERE / CODECS.name).read_bytes())
         CODECS.chmod(0o644)
     MARK.unlink()
-    print('Ready. Connect HDMI-A-1 and run sudo atv start. Autostart stays off.')
+    print('Ready. Connect HDMI and run sudo atv start. Autostart stays off.')
 
 
 def main():
@@ -95,6 +94,9 @@ def main():
         return unpack(args.directory)
 
     # 仅校验无需提权。写入镜像前先排除并发导入和正在运行的服务。
+    # 仅 Linux 板端写入流程需要文件锁，离线校验可在构建机运行。
+    import fcntl
+
     require(os.geteuid() == 0, 'Run with sudo')
     os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
     with open('/run/d3588-import.lock', 'a') as lock:

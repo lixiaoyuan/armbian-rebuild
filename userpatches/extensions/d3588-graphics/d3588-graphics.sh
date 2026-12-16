@@ -12,5 +12,6 @@ function post_install_kernel_debs__d3588_graphics() {
 
 	# 只部署配置和启动器，是否启动 Weston 由用户或 ATV 服务决定。
 	install -Dm0644 "${src}/weston-waydroid.ini" "${root}/etc/xdg/weston/waydroid.ini" || exit_with_error "Cannot install Weston config"
+	install -Dm0644 "${src}/display.sh" "${root}/usr/local/lib/d3588-graphics/display.sh" || exit_with_error "Cannot install DRM selector"
 	install -Dm0755 "${src}/d3588-weston" "${root}/usr/local/bin/d3588-weston" || exit_with_error "Cannot install Weston launcher"
 }

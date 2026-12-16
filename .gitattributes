@@ -1,4 +1,6 @@
 *.sh text eol=lf
+*.awk text eol=lf
+*.sha256 text eol=lf
 *.c text eol=lf
 *.patch text eol=lf
 *.py text eol=lf

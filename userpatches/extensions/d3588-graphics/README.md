@@ -10,13 +10,13 @@
 
 ## 在板上启动
 
-连接 HDMI-A-1，在本地活动 TTY 用普通用户登录，确认有权访问 `video` 和 `render` 设备，然后运行：
+连接任一 HDMI 输出，在本地活动 TTY 用普通用户登录，确认有权访问 `video` 和 `render` 设备，然后运行：
 
 ```sh
 d3588-weston
 ```
 
-启动器根据 `/dev/dri/by-path/platform-display-subsystem-card` 选择 Rockchip 显示控制器，不写死 `card1`。系统配置位于 `/etc/xdg/weston/waydroid.ini`，使用 kiosk-shell，目标模式为 1920×1080 @ 60 Hz。未启动客户端时可能只显示空白背景。
+启动器在 `/sys/class/drm` 查找 `rockchip-drm` 的已连接 HDMI 和 `panthor` 渲染节点。双屏优先 HDMI-A-1。启动时从 `/etc/xdg/weston/waydroid.ini` 模板生成 `$XDG_RUNTIME_DIR/d3588-weston.ini`，停用另一个 HDMI 输出。使用 kiosk-shell，目标模式为 1920×1080 @ 60 Hz。未启动客户端时可能只显示空白背景。
 
 ## 新镜像验收
 
