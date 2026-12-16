@@ -246,22 +246,22 @@ fi
 # 6. Verify ELF architecture, symbols, and absence of libudev
 echo "[6/6] Verifying ARM64 ELF artifacts..."
 for bin in "$OUTDIR/bin/v4l2req_decode" "$OUTDIR/lib/libavcodec.so" "$OUTDIR/lib/libavutil.so" "$OUTDIR/lib/libavformat.so"; do
-    "$READELF" -h "$bin" | grep -q 'Machine:.*AArch64' || { echo "ERROR: not AArch64: $bin" >&2; exit 1; }
-    if "$READELF" -d "$bin" | grep -qi 'udev'; then
+    "$READELF" -h "$bin" | grep 'Machine:.*AArch64' >/dev/null || { echo "ERROR: not AArch64: $bin" >&2; exit 1; }
+    if "$READELF" -d "$bin" | grep -i 'udev' >/dev/null; then
         echo "ERROR: unexpected libudev dependency in $bin" >&2
         exit 1
     fi
 done
 
-"$READELF" --dyn-syms --wide "$OUTDIR/lib/libavutil.so" | grep -qE ' av_buffer_pool_flush(@@|$)' || {
+"$READELF" --dyn-syms --wide "$OUTDIR/lib/libavutil.so" | grep -E ' av_buffer_pool_flush(@@|$)' >/dev/null || {
     echo "ERROR: av_buffer_pool_flush not exported by libavutil.so" >&2
     exit 1
 }
-"$READELF" --dyn-syms --wide "$OUTDIR/lib/libavcodec.so" | grep -qE ' avcodec_get_hw_config(@@|$)' || {
+"$READELF" --dyn-syms --wide "$OUTDIR/lib/libavcodec.so" | grep -E ' avcodec_get_hw_config(@@|$)' >/dev/null || {
     echo "ERROR: avcodec_get_hw_config missing in libavcodec.so" >&2
     exit 1
 }
-strings "$OUTDIR/lib/libavcodec.so" | grep -q 'FFMPEG_V4L2_REQUEST_MEDIA' || {
+strings "$OUTDIR/lib/libavcodec.so" | grep 'FFMPEG_V4L2_REQUEST_MEDIA' >/dev/null || {
     echo "ERROR: Android libudev-free path missing in libavcodec.so" >&2
     exit 1
 }
