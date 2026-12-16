@@ -200,13 +200,21 @@ echo "[4/6] Configuring FFmpeg 7.0.3 + V4L2 Request (without libudev)..."
 for sym in \
     "CONFIG_LIBDRM 1" \
     "CONFIG_LIBUDEV 0" \
-    "CONFIG_V4L2_REQUEST 1" \
+    "CONFIG_V4L2_REQUEST 1"; do
+    if ! grep -q "#define ${sym}$" "$FFMPEG_BUILD/config.h"; then
+        echo "ERROR: expected '#define ${sym}' in $FFMPEG_BUILD/config.h" >&2
+        grep -E 'V4L2_REQUEST|LIBDRM|LIBUDEV' "$FFMPEG_BUILD/config.h" >&2 || true
+        exit 1
+    fi
+done
+
+for sym in \
     "CONFIG_H264_V4L2REQUEST_HWACCEL 1" \
     "CONFIG_HEVC_V4L2REQUEST_HWACCEL 1" \
     "CONFIG_VP9_V4L2REQUEST_HWACCEL 1"; do
-    if ! grep -q "#define ${sym}$" "$FFMPEG_BUILD/config.h"; then
-        echo "ERROR: expected '#define ${sym}' in $FFMPEG_BUILD/config.h" >&2
-        grep -E 'V4L2_REQUEST|V4L2REQUEST|LIBDRM|LIBUDEV' "$FFMPEG_BUILD/config.h" >&2 || true
+    if ! grep -q "#define ${sym}$" "$FFMPEG_BUILD/config_components.h"; then
+        echo "ERROR: expected '#define ${sym}' in $FFMPEG_BUILD/config_components.h" >&2
+        grep -E 'V4L2REQUEST' "$FFMPEG_BUILD/config_components.h" >&2 || true
         exit 1
     fi
 done
