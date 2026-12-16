@@ -78,6 +78,10 @@ if [[ ! -f "$SYSROOT_EXT/lib/libdrm.so" ]]; then
 #define MAJOR_IN_SYSMACROS 1
 EOF
 
+    python3 "$LIBDRM_SRC/gen_table_fourcc.py" \
+        "$LIBDRM_SRC/include/drm/drm_fourcc.h" \
+        "$LIBDRM_BUILD/generated_static_table_fourcc.h"
+
     for cfile in xf86drm.c xf86drmHash.c xf86drmRandom.c xf86drmSL.c xf86drmMode.c; do
         "$CC" -O2 -fPIC -DHAVE_CONFIG_H \
             -I"$LIBDRM_BUILD" \
