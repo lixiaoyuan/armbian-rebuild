@@ -1,5 +1,5 @@
 diff --git a/configure b/configure
-index 1fbed5ca..03d06f62 100755
+index 1fbed5ca..f9800ab3 100755
 --- a/configure
 +++ b/configure
 @@ -3136,7 +3136,8 @@ dxva2_deps="dxva2api_h DXVA2_ConfigPictureDecode ole32 user32"
@@ -7,7 +7,7 @@ index 1fbed5ca..03d06f62 100755
  mediacodec_deps="android"
  nvdec_deps="ffnvcodec"
 -v4l2_request_deps="linux_videodev2_h linux_media_h v4l2_timeval_to_ns libdrm libudev"
-+v4l2_request_deps="linux_videodev2_h linux_media_h v4l2_timeval_to_ns libdrm"
++v4l2_request_deps="linux_videodev2_h linux_media_h libdrm"
 +v4l2_request_suggest="libudev"
  vaapi_x11_deps="xlib_x11"
  videotoolbox_hwaccel_deps="videotoolbox pthreads"
@@ -24,7 +24,7 @@ index 1fbed5ca..03d06f62 100755
  
  
 diff --git a/libavcodec/v4l2_request.c b/libavcodec/v4l2_request.c
-index 813c1b38..a217377c 100644
+index 813c1b38..b42a8f7e 100644
 --- a/libavcodec/v4l2_request.c
 +++ b/libavcodec/v4l2_request.c
 @@ -16,9 +16,19 @@
@@ -47,7 +47,21 @@ index 813c1b38..a217377c 100644
  #include <linux/media.h>
  #include <sys/ioctl.h>
  #include <sys/mman.h>
-@@ -517,14 +527,13 @@ static int v4l2_request_select_capture_format(AVCodecContext *avctx)
+@@ -31,6 +41,13 @@
+ #include "internal.h"
+ #include "v4l2_request.h"
+ 
++#if !HAVE_V4L2_TIMEVAL_TO_NS
++static inline uint64_t v4l2_timeval_to_ns(const struct timeval *tv)
++{
++    return (uint64_t)tv->tv_sec * 1000000000ULL + (uint64_t)tv->tv_usec * 1000ULL;
++}
++#endif
++
+ static const AVClass v4l2_request_context_class = {
+     .class_name = "V4L2RequestContext",
+     .item_name  = av_default_item_name,
+@@ -517,14 +534,13 @@ static int v4l2_request_select_capture_format(AVCodecContext *avctx)
      return -1;
  }
  
@@ -63,7 +77,7 @@ index 813c1b38..a217377c 100644
      if (!path) {
          av_log(avctx, AV_LOG_ERROR, "%s: get video device devnode failed\n", __func__);
          ret = AVERROR(EINVAL);
-@@ -662,18 +671,53 @@ fail:
+@@ -662,18 +678,53 @@ fail:
      return ret;
  }
  
@@ -121,7 +135,7 @@ index 813c1b38..a217377c 100644
      if (!path) {
          av_log(avctx, AV_LOG_ERROR, "%s: get media device devnode failed\n", __func__);
          ret = AVERROR(EINVAL);
-@@ -730,14 +774,25 @@ static int v4l2_request_probe_media_device(struct udev_device *device, AVCodecCo
+@@ -730,14 +781,25 @@ static int v4l2_request_probe_media_device(struct udev_device *device, AVCodecCo
              continue;
  
          devnum = makedev(interfaces[i].devnode.major, interfaces[i].devnode.minor);
@@ -149,7 +163,7 @@ index 813c1b38..a217377c 100644
  
          if (!ret) {
              av_freep(&interfaces);
-@@ -759,11 +814,6 @@ int ff_v4l2_request_init(AVCodecContext *avctx, uint32_t pixelformat, uint32_t b
+@@ -759,11 +821,6 @@ int ff_v4l2_request_init(AVCodecContext *avctx, uint32_t pixelformat, uint32_t b
  {
      V4L2RequestContext *ctx = avctx->internal->hwaccel_priv_data;
      int ret = AVERROR(EINVAL);
@@ -161,7 +175,7 @@ index 813c1b38..a217377c 100644
  
      av_log(avctx, AV_LOG_DEBUG, "%s: ctx=%p hw_device_ctx=%p hw_frames_ctx=%p\n", __func__, ctx, avctx->hw_device_ctx, avctx->hw_frames_ctx);
  
-@@ -771,6 +821,13 @@ int ff_v4l2_request_init(AVCodecContext *avctx, uint32_t pixelformat, uint32_t b
+@@ -771,6 +828,13 @@ int ff_v4l2_request_init(AVCodecContext *avctx, uint32_t pixelformat, uint32_t b
      ctx->media_fd = -1;
      ctx->video_fd = -1;
  
@@ -175,7 +189,7 @@ index 813c1b38..a217377c 100644
      udev = udev_new();
      if (!udev) {
          av_log(avctx, AV_LOG_ERROR, "%s: allocating udev context failed\n", __func__);
-@@ -798,7 +855,7 @@ int ff_v4l2_request_init(AVCodecContext *avctx, uint32_t pixelformat, uint32_t b
+@@ -798,7 +862,7 @@ int ff_v4l2_request_init(AVCodecContext *avctx, uint32_t pixelformat, uint32_t b
          if (!device)
              continue;
  
@@ -184,7 +198,7 @@ index 813c1b38..a217377c 100644
          udev_device_unref(device);
  
          if (!ret)
-@@ -815,6 +872,36 @@ int ff_v4l2_request_init(AVCodecContext *avctx, uint32_t pixelformat, uint32_t b
+@@ -815,6 +879,36 @@ int ff_v4l2_request_init(AVCodecContext *avctx, uint32_t pixelformat, uint32_t b
  fail:
      udev_unref(udev);
      return ret;
