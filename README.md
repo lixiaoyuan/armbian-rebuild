@@ -105,6 +105,8 @@ Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepa
 
 ### 两个版本的设备树和可选工具
 
+下一阶段见 [P2.4 · Waydroid Android 16 RKVDEC 硬解适配计划](docs/superpowers/plans/2026-12-15-p2.4-rkvdec.md)。离线镜像与样片已校验，容器访问、原生解码和 Codec2 应用播放均待板端验证。
+
 | 项目 | 当前状态 |
 | --- | --- |
 | P0 Journal 持久化、Netconsole | 两版均未接入 P0 持久化配置和板端发送程序；Windows 接收程序在电脑端运行。`atv log` 能查看日志，不代表已开启跨重启持久化。 |

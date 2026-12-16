@@ -19,6 +19,7 @@ __pycache__/
 
 # Local probe build output
 /tools/android/build/
+/.build-android-v4l2req/
 
 # Local boot-file backups
 D3588-*-boot-backup.tar.gz
