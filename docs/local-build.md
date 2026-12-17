@@ -32,6 +32,8 @@ bash build-local.sh atv    # 或 bash build-local.sh server，只选一个
 
 ## 新机器或迁移
 
+从主线 6.18.67 切到 BSP 时，先确认本项目已包含迁移提交 `ec2eb20`，再执行 `bash build-local.sh status`。若仍有旧任务，等原进程停止后用 `bash build-local.sh cancel` 清除记录，重新运行 `server` 或 `atv`。`update` 和 `rollback` 只调整 `armbian/os`，不能切换本项目的内核路线，也不操作板上的系统。刷机与回退见[迁移说明](../README.md#迁移与后续计划)。
+
 建议使用 Ubuntu 24.04 或已具备 Docker 的 Debian 12，预留约 100 GB 空间，使用 Python 3.10+。Debian 12 上应确保当前用户可以执行 `docker ps`。首次构建可能通过 `sudo ./compile.sh requirements` 安装依赖，需能访问软件源、GitHub 和 GHCR。
 
 ```bash

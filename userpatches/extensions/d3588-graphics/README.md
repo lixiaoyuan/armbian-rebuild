@@ -1,12 +1,12 @@
 # D-3588：无桌面 GPU 加速与 HDMI 全屏
 
-`d3588-graphics` 为 Liontron D-3588 的 Debian 13（Trixie）ARM64 Server 镜像提供 Mesa 硬件加速（P1.1）和 Weston 全屏环境（P1.2）。不安装完整桌面、Waydroid 或 Android 镜像，不设置图形自启，也不修改内核或设备树。
+`d3588-graphics` 为 Liontron D-3588 的 Debian 13（Trixie）ARM64 Server 和 ATV 镜像提供 Mesa 硬件加速（P1.1）和 Weston 全屏环境（P1.2）。此扩展本身不安装完整桌面、Waydroid 或 Android 镜像，不设置图形自启，也不修改内核或设备树。
 
 ## 构建
 
 在 GitHub Actions 中手动运行 `D3588 Armbian`。Server 和 ATV 均加载此扩展。项目以 `orangepi5-plus` 为构建基板，D-3588 设备树由 `custom-lz-dtb` 提供。
 
-扩展在目标根文件系统中安装 Weston、Mesa、EGL、GBM、OpenGL ES 和 Vulkan 检测工具。Mesa 组件统一从 `trixie-backports` 选取，以实测的 26.1.6 为版本基线，不锁死补丁版本。若构建环境缺少 Backports，安装脚本会临时添加 Debian 签名源，退出时删除该临时配置。实际版本以构建日志为准。
+扩展在目标根文件系统中安装 Weston、Mesa、EGL、GBM、OpenGL ES 和 Vulkan 检测工具。Mesa 组件统一从 `trixie-backports` 选取，安装脚本要求版本至少为 `26.1.6~`，不锁死补丁版本。若构建环境缺少 Backports，安装脚本会临时添加 Debian 签名源，退出时删除该临时配置。实际版本以构建日志为准。
 
 ## 在板上启动
 

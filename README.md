@@ -5,7 +5,19 @@
 - **Server** 适合运行 Linux 服务或自行配置图形应用。预装 Mesa 和 Weston，默认进入命令行。
 - **ATV** 在相同配置上增加 Waydroid、LXC、音频服务和 `atv` 管理工具。刷机后还需[导入 Android TV 镜像](#刷机后安装-android-tv)。
 
-[构建镜像](#构建镜像) · [构建流程](#构建流程) · [构建插件](#构建插件) · [关键文件](#关键文件) · [版本对照](#版本对照) · [刷机后安装 Android TV](#刷机后安装-android-tv)
+[项目路线图](ROADMAP.md) · [旧版迁移](#从旧镜像切换) · [构建镜像](#构建镜像) · [构建流程](#构建流程) · [构建插件](#构建插件) · [关键文件](#关键文件) · [版本对照](#版本对照) · [刷机后安装 Android TV](#刷机后安装-android-tv)
+
+## 迁移与后续计划
+
+**当前阶段为 P3，下一步是 P3.1 上板验收。** Server 和 ATV 已从主线 6.18.67 切换到 Rockchip BSP 6.1.x。本地 ATV 6.1.172 镜像已核对 [SHA-256](CHANGELOG.md)，Server 打包结果待记录。两版的 BSP 真机表现仍待验证。
+
+先用独立 SD 卡验证引导、救援和基础硬件，再测图形、Linux MPP/RGA 和 Waydroid。Android 硬解留到 P4 单独验证。详见 **[项目路线图与阶段进度](ROADMAP.md)**。
+
+### 从旧镜像切换
+
+1. 备份系统和应用数据，保留可启动的旧卡或完整旧镜像。按下文构建或下载目标版本。复用旧工作区时先看[本地迁移说明](docs/local-build.md#新机器或迁移)，不要续跑旧内核任务。
+2. 校验镜像，在独立 SD 卡上写入完整镜像。先保留 eMMC 和 SPI 原状，按[刷机与救援步骤](docs/HARDWARE.md)确认实际引导来源、根盘和恢复方式。
+3. 首次启动核对 `uname -r` 为 `6.1.x-vendor-rk35xx`，`/boot/armbianEnv.txt` 里应有 `fdtfile=rockchip/rk3588-lz-d3588-bsp61.dtb`。记录 `/boot/d3588-kernel-commit`。需要回退时换回旧卡或恢复完整旧镜像。仅改 `fdtfile` 或运行构建机的 `rollback` 都无法跨内核回退。
 
 ## 构建镜像
 
@@ -95,7 +107,7 @@ Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepa
 | 启动与设备树 | Vendor U-Boot 2017.09、RockUSB Loader 支持；默认加载 `rk3588-lz-d3588-bsp61.dtb` | 同 Server |
 | Wi-Fi 与蓝牙 | AIC8800 SDIO 驱动，时钟改为 25 MHz、Phase 改为 0 后重编 DKMS；蓝牙 UART9m0 通过串口别名映射到 `/dev/ttyS4` | 同 Server |
 | HYM8563 RTC | 启动时若缺少 `/dev/rtc0`，服务尝试重新绑定 RTC | 同 Server |
-| GPU 驱动与检测 | Mesa Backports（26.1.6 起）、Panfrost / PanVK，预装 `mesa-utils` 和 `vulkan-tools` | 同 Server |
+| GPU 驱动与检测 | 内核 Panthor，Mesa Backports（26.1.6 起）提供 Panfrost / PanVK，预装 `mesa-utils` 和 `vulkan-tools` | 同 Server |
 | Weston Kiosk 全屏 | `d3588-weston` 动态识别 DRM 显示控制器，手动启动 | `atv start` 会启动 Weston，自动选择已连接的 HDMI，优先 HDMI-A-1 |
 | Waydroid、LXC | 不预装 | 构建时预装，刷机后无需再用 `apt` 安装 |
 | PipeWire、WirePlumber 与 HDMI 音频 | 不配置 ATV 音频 | 预装音频组件；启动 ATV 时按已连接端口选择 HDMI 音频，不可用时保留原输出 |
@@ -107,7 +119,7 @@ Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepa
 
 上游 vendor 默认还启用了厂商 Mali 驱动。项目要求 `CONFIG_DRM_PANTHOR=m`，关闭 Midgard、Bifrost、Valhall 和 Mali400，并检查成品内核、模块和根文件系统，禁止 `mali_kbase` 和 `libmali`。G610 仍需要 CSF 微控制器固件。CLI 镜像直接使用板级 Panthor 节点，无需桌面 overlay。
 
-先在独立 SD 卡上按[硬件验收步骤](docs/HARDWARE.md)检查供电、网络、RTC、双 HDMI、GPU 和 Linux MPP/RGA。[板端工具和样片](tools/linux/)需自行复制到板上。旧主线 R1/R2、A1 和 P2 实验仅供历史参考，不能用旧 DTB 启动 BSP。Android 继续使用原有两个 ZIP 和解码器配置，本阶段不引入 Android rkmpp 或 Codec2 改造。
+运行[硬件验收步骤](docs/HARDWARE.md)中的脚本前，将包含[板端工具和样片](tools/linux/)的仓库复制到板上。
 
 ## 刷机后安装 Android TV
 

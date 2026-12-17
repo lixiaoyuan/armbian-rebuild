@@ -15,10 +15,11 @@ Server 和 ATV 共用 Debian 13、Rockchip 6.1 vendor 内核和 BSP 设备树。
 
 ## 2. 基础系统、供电和存储
 
-先保持 ATV、Waydroid 停止。没有仓库也可运行前五行。最后一行只读设备和驱动状态，不执行解码、不改权限。
+先保持 ATV、Waydroid 停止。没有仓库也可运行前六行。最后一行只读设备和驱动状态，不执行解码、不改权限。
 
 ```bash
 cat /proc/device-tree/model; echo; uname -r; cat /etc/os-release
+cat /boot/d3588-kernel-commit
 grep -E '^(fdtfile|overlays|user_overlays)=' /boot/armbianEnv.txt
 findmnt -no SOURCE,FSTYPE /; lsblk -o NAME,SIZE,MODEL,TYPE,MOUNTPOINTS
 systemctl --failed --no-pager
@@ -28,7 +29,7 @@ bash tools/linux/check-hardware.sh
 
 | 项目 | 操作和通过条件 |
 |---|---|
-| 引导 | Liontron D-3588、Trixie、`6.1.x-vendor-rk35xx`，`fdtfile=rockchip/rk3588-lz-d3588-bsp61.dtb`，无 GPU overlay。确认串口与实际根盘一致，无异常失败服务。 |
+| 引导 | Liontron D-3588、Trixie、`6.1.x-vendor-rk35xx`，`fdtfile=rockchip/rk3588-lz-d3588-bsp61.dtb`，无 GPU overlay。记录 40 位内核提交，与构建日志核对。DTB 编译基线不一定等于镜像内核提交。确认串口与实际根盘一致，无异常失败服务。 |
 | 电源、CPU | `lscpu` 显示 8 核在线。查看 `/sys/class/thermal/thermal_zone*/temp`，负载变化时温度合理。若已开放 debugfs，读 `sudo cat /sys/kernel/debug/regulator/regulator_summary` 核对 RK806、大核和 GPU 供电。冷启动、重启、正常关机检查电源保持、按键和 LED。检查 `ls /sys/class/{watchdog,iio}/` 和 ADC 键事件，不触发看门狗复位。 |
 | TF、eMMC、SDIO | `sudo journalctl -b -k | grep -Ei 'mmc|sdio'`，核对设备类型、TF 检测、SDR104、eMMC HS400 ES 和 SDIO。高速模式要用支持的介质，必要时读 `sudo cat /sys/kernel/debug/mmc*/ios`。禁止拔出运行中的根盘。 |
 | SATA、USB | 分别接已知正常的 SATA 盘、USB2 和 USB3 存储，`lsusb -t` 核对主机和速度，`lsblk -f` 查文件系统。在各测试盘已有挂载点用 `findmnt -T` 确认来源，再复制测试文件、`sync`、重读并用 `sha256sum` 对照原件。检查无 I/O 错误或掉盘。 |

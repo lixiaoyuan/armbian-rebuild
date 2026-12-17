@@ -35,7 +35,7 @@ def stage(env, base, out):
     (out / 'armbianEnv.base').write_bytes(original)
     (out / R1).write_bytes(candidate)
     (out / 'armbianEnv.R1').write_bytes(b'\n'.join(lines))
-    print('Staged only; no boot files changed. See docs/P2-R1.md.')
+    print('Staged only; no boot files changed. See docs/archive/P2-R1.md.')
 
 
 if __name__ == '__main__':

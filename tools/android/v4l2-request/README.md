@@ -1,6 +1,8 @@
-# P2.4 · Android ARM64 FFmpeg V4L2 Request 独立测试包
+# P2.4 · Android ARM64 FFmpeg V4L2 Request 独立测试包（主线 6.18.67 归档）
 
-用于离线交叉编译 FFmpeg 7.0.3 + Kwiboo V4L2 Request（去除 `libudev` 强依赖）以及独立硬件解码测试程序 `v4l2req_decode`，供恢复板端连接后在 Waydroid Android 16 容器内直接验证 H.264 / HEVC / VP9 硬解。
+> 仅适用于暴露 V4L2 Stateless Request 的主线 R1 环境。此包未集成进 ATV 镜像，也不测试 `/dev/mpp_service`。当前路线见 [BSP 6.1 迁移与后续计划](../../../README.md#迁移与后续计划)。
+
+用于离线交叉编译 FFmpeg 7.0.3 + Kwiboo V4L2 Request（去除 `libudev` 强依赖）以及独立硬件解码测试程序 `v4l2req_decode`，原计划在 Waydroid Android 16 容器内验证 H.264 / HEVC / VP9 硬解。
 
 ## 目录结构
 
@@ -16,9 +18,9 @@ bash tools/android/v4l2-request/build-android.sh
 
 可选环境变量：`ANDROID_NDK_HOME`、`API_LEVEL`（默认 34）、`WORKDIR`、`OUTDIR`、`JOBS`。产物默认位于 `.build-android-v4l2req/dist/`（不纳入 Git 追踪）。
 
-## 恢复板端连接后运行
+## 旧主线环境运行方法
 
-将 `dist/` 与 `tools/linux/clips/` 复制到 Waydroid 容器 `/data/local/tmp/v4l2req/`，确认容器已按 media 拓扑映射对应 `/dev/media*` 和 `/dev/video*` 后执行：
+将 `.build-android-v4l2req/dist/` 下的 `bin/`、`lib/`、`clips/` 和 `run-on-android.sh` 复制到 Waydroid 容器 `/data/local/tmp/v4l2req/`，确认容器已按 media 拓扑映射对应 `/dev/media*` 和 `/dev/video*` 后执行：
 
 ```sh
 # 1. 软件参考
