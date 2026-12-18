@@ -12,7 +12,8 @@ RuntimeDirectoryMode=0700
 ExecStart=/usr/local/bin/atv _up
 # 启动中途失败也会调用 _down，由 owned 标记决定是否恢复现场。
 ExecStopPost=/usr/local/bin/atv _down
-TimeoutStartSec=180
+# Allow 300 seconds for Android plus device discovery, offline setup and UI startup.
+TimeoutStartSec=420
 TimeoutStopSec=60
 
 [Install]

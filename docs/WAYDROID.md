@@ -28,6 +28,10 @@ sudo atv status
 sudo atv log
 ```
 
+启动时 `atv` 按 `panthor` 驱动选择渲染节点。若 Waydroid 的 `drm_device`、容器挂载或 GBM 属性与当前节点不一致，脚本会在启动容器前通过 `waydroid upgrade -o` 离线刷新配置。节点编号可能随启动变化。用 `sudo atv status` 确认 `GLES:` 显示 `Mali-G610` 和 `Panfrost`。
+
+每次启动最多等待 Android 引导 300 秒，检测到 `sys.boot_completed=1` 即进入全屏。systemd 总启动时限为 420 秒，包括设备探测、配置刷新和界面启动。
+
 - 查看 Weston 日志里的 DRM 卡、HDMI 输出、Panthor 节点和 `GL renderer`。双屏同时接入时优先 HDMI-A-1，单接 HDMI-A-2 时选第二口。换线后执行 `sudo atv restart`。分别测试两口画面和声音。
 - 容器应为 `RUNNING`，能完成首次设置并操作全屏界面。检查 `atv status` 中的 Android 版本和 SurfaceFlinger `GLES:`。宿主与容器的渲染器需分别确认，`llvmpipe`、`softpipe` 和 `SwiftShader` 均不能作为硬件加速通过的证据。缺少渲染器信息时记为未验证。
 - 执行 `sudo atv stop`，确认恢复原终端且容器停止，再重复启动。默认不开机自启。需要时执行 `sudo atv enable` 并重启核对画面、声音和状态。`sudo atv disable` 取消下次开机启动，当前会话仍需单独停止。

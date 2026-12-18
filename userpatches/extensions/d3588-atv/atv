@@ -20,7 +20,7 @@ a() {
 
 # 限制每次容器查询的时间，避免单次调用卡住启动流程。
 android() {
-  timeout 5 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -- \
+  timeout "${query_timeout:-5}" lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -- \
     /system/bin/env PATH=/system/bin:/vendor/bin "$@"
 }
 
@@ -69,6 +69,11 @@ up() {
     echo 'Check Rockchip DRM, HDMI connection and Panthor render node'
     return 1
   }
+  . /usr/local/lib/d3588-atv/startup.sh
+  configure_gpu /var/lib/waydroid "$render" || {
+    echo "Failed to configure Waydroid for Panthor on $render" >&2
+    return 1
+  }
   port=$(( ${connector##*-} - 1 ))
   echo "Selected $card $connector $render, looking for HDMI$port audio"
 
@@ -111,19 +116,15 @@ up() {
   launch session session start
 
   # 等 Android 完成引导后再请求全屏界面。
-  for i in {1..105}; do
-    if [[ $(android getprop sys.boot_completed 2>/dev/null || :) == 1 ]]; then
-      launch ui show-full-ui
-      sleep 2
-      systemctl is-active --quiet d3588-weston
-      a systemctl --user is-active --quiet d3588-session
-      android getprop ro.lineage.version
-      return 0
-    fi
-    sleep 1
-  done
-  echo 'Android boot timeout'
-  return 1
+  wait_for_android || {
+    echo 'Android boot timeout (300s)'
+    return 1
+  }
+  launch ui show-full-ui
+  sleep 2
+  systemctl is-active --quiet d3588-weston
+  a systemctl --user is-active --quiet d3588-session
+  android getprop ro.lineage.version
 }
 
 # 启动失败也会触发 ExecStopPost。未接管资源时直接返回。

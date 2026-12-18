@@ -62,3 +62,49 @@ post_install_kernel_debs__zz_d3588_atv
 [[ $(<"$EXTENSION_DIR/hdmi-sink.awk") == "$(<"$SDCARD/usr/local/lib/d3588-atv/hdmi-sink.awk")" ]]
 bash -n "$SDCARD/usr/local/bin/atv"
 printf 'D3588 graphics staging OK\n'
+
+# Exercise the installed startup helpers without a live container.
+work=$t/waydroid
+mkdir -p "$work/lxc/waydroid"
+printf '[waydroid]\narch = arm64\n[properties]\nkeep = yes\n' > "$work/waydroid.cfg"
+refreshes=0
+waydroid() {
+    [[ $* == 'upgrade -o' ]] || return 1
+    local node
+    node=$(sed -n 's/^drm_device = //p' "$work/waydroid.cfg")
+    printf 'gralloc.gbm.device=%s\n' "$node" > "$work/waydroid_base.prop"
+    printf 'lxc.mount.entry = %s %s none bind,create=file,optional 0 0\n' "$node" "${node#/}" > "$work/lxc/waydroid/config_nodes"
+    ((++refreshes))
+}
+. "$SDCARD/usr/local/lib/d3588-atv/startup.sh"
+configure_gpu "$work" renderD129
+configure_gpu "$work" renderD129
+[[ $refreshes == 1 ]]
+configure_gpu "$work" renderD128
+[[ $refreshes == 2 && $(grep -c '^drm_device' "$work/waydroid.cfg") == 1 ]]
+grep -Fxq 'drm_device = /dev/dri/renderD128' "$work/waydroid.cfg"
+grep -Fxq 'keep = yes' "$work/waydroid.cfg"
+: > "$work/lxc/waydroid/config_nodes"
+configure_gpu "$work" renderD128
+[[ $refreshes == 3 ]]
+: > "$work/waydroid_base.prop"
+waydroid() { :; }
+if configure_gpu "$work" renderD128; then exit 1; fi
+
+# Simulate seconds without sleeping, including a slow successful first boot.
+SECONDS=0
+sleep() { SECONDS=$((SECONDS + 10)); }
+android() { [[ $* == 'getprop sys.boot_completed' && $SECONDS -ge 250 ]] && echo 1; }
+wait_for_android
+android() { return 1; }
+SECONDS=0
+if wait_for_android; then exit 1; fi
+(( SECONDS >= 300 && SECONDS < 310 ))
+# A final probe at second 299 must not use the usual five-second timeout.
+SECONDS=0
+android() { (( SECONDS == 299 )) && echo "${query_timeout:-5}"; }
+# Bound the fake clock even if the probe fails to use the remaining second.
+sleep() { if (( SECONDS < 299 )); then SECONDS=299; else SECONDS=300; fi; }
+wait_for_android
+grep -Fxq 'TimeoutStartSec=420' "$SDCARD/etc/systemd/system/d3588-atv.service"
+printf 'D3588 Waydroid GPU and boot deadline OK\n'
