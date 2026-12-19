@@ -25,7 +25,7 @@ public class Probe {
     Object surf = call(ir, "getSurface", new Class<?>[]{});
     Object c = name == null
         ? stat("android.media.MediaCodec", "createDecoderByType", new Class<?>[]{String.class}, mime)
-        : stat("android.media.MediaCodec", "createCodecByName", new Class<?>[]{String.class}, name);
+        : stat("android.media.MediaCodec", "createByCodecName", new Class<?>[]{String.class}, name);
     String cname = (String) call(c, "getName", new Class<?>[]{});
     System.out.println("mime=" + mime + " size=" + w + "x" + h + " decoder=" + cname);
     call(c, "configure", new Class<?>[]{Class.forName("android.media.MediaFormat"),
