@@ -1,6 +1,6 @@
 # D-3588 Rockchip 6.1 BSP 设备树
 
-Server 和 ATV 直接安装 [BSP DTB](../userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-bsp61.dtb)。[板级源码](rk3588-lz-d3588-bsp61.dts) 以 [linux-rockchip 6.1.172](https://github.com/armbian/linux-rockchip/tree/ca8deded5f725d8079cbb1520d50a8765c49f7ab/arch/arm64/boot/dts/rockchip) 为编译基线，参考同目录的 `rk3588-orangepi-5-plus.dts`。镜像内核跟随 `rk-6.1-rkr7.2`，升级后需对照 `/boot/d3588-kernel-commit` 复核绑定。旧主线 DTS、基础 DTB 和 R1 仅用于历史对照。回退请恢复完整旧镜像。
+Server 和 ATV 直接安装 [BSP DTB](../userpatches/extensions/rkx-dtb/rk3588-lz-d3588-bsp61.dtb)。[板级源码](rk3588-lz-d3588-bsp61.dts) 以 [linux-rockchip 6.1.172](https://github.com/armbian/linux-rockchip/tree/ca8deded5f725d8079cbb1520d50a8765c49f7ab/arch/arm64/boot/dts/rockchip) 为编译基线，参考同目录的 `rk3588-orangepi-5-plus.dts`。镜像内核跟随 `rk-6.1-rkr7.2`，升级后需对照 `/boot/d3588-kernel-commit` 复核绑定。旧主线 DTS、基础 DTB 和 R1 仅用于历史对照。回退请恢复完整旧镜像。
 
 ## 关键差异
 
@@ -18,7 +18,7 @@ set -eu
 kernel=/path/to/linux-rockchip
 test "$(git -C "$kernel" rev-parse HEAD)" = ca8deded5f725d8079cbb1520d50a8765c49f7ab
 src=dts/rk3588-lz-d3588-bsp61.dts
-dst=userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-bsp61.dtb
+dst=userpatches/extensions/rkx-dtb/rk3588-lz-d3588-bsp61.dtb
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \

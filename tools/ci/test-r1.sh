@@ -4,13 +4,13 @@ cd "$(dirname "$0")/../.."
 t=$(mktemp -d); trap 'rm -rf -- "$t"' EXIT
 reject(){ if "$@" 2>/dev/null; then echo "Unexpected success: $*"; exit 1; fi; }
 base=rk3588-lz-d3588.dtb
-cp "userpatches/extensions/custom-lz-dtb/$base" "$t/"
+cp "userpatches/extensions/rkx-dtb/$base" "$t/"
 stage(){ python3 -I tools/linux/stage-r1.py "$t/env" "$t/$base" "$t/$1"; }
 printf 'rootdev=UUID=test\nfdtfile=rockchip/%s\nverbosity=1\n' "$base" > "$t/env"
 stage kit
 cmp "$t/env" "$t/kit/armbianEnv.base"
 sed 's/d3588.dtb/d3588-R1.dtb/' "$t/env" | cmp - "$t/kit/armbianEnv.R1"
-cmp "$t/kit/rk3588-lz-d3588-R1.dtb" userpatches/extensions/custom-lz-dtb/rk3588-lz-d3588-R1.dtb
+cmp "$t/kit/rk3588-lz-d3588-R1.dtb" userpatches/extensions/rkx-dtb/rk3588-lz-d3588-R1.dtb
 reject stage kit
 echo overlays=test >> "$t/env"; reject stage overlay
 cp "$t/kit/armbianEnv.base" "$t/env"; echo fdtfile=bad >> "$t/env"; reject stage duplicate

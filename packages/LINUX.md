@@ -10,11 +10,11 @@
 ```sh
 make -C packages doctor-linux
 make -C packages release-linux JOBS=4
-(cd userpatches/extensions/d3588-graphics && sha256sum -c weston-nv15-arm64.tgz.sha256)
+(cd userpatches/extensions/rkx-graphics && sha256sum -c weston-nv15-arm64.tgz.sha256)
 ```
 
 首次运行下载 Debian 源码并按固定 SHA-256 校验，Docker 会准备开发依赖。后续复用 `packages/downloads/` 和 Docker 分层缓存。源码、补丁、构建脚本和依赖定义未变且上次产物仍在时跳过编译。若更换工具链，请先执行 `make -C packages clean`，它也会清除 Android 的本地输出。可在 `packages/config.local.mk` 指定 `WESTON_BUILDER := docker` 强制使用容器。
 
 ## 通过 GitHub Actions 生成
 
-将代码放到支持 ARM64 Linux runner 的仓库，手动运行 [Prebuild Weston NV15](../.github/workflows/prebuild-weston.yml)。下载产物后把 ZIP 中的 `.tgz` 和 `.tgz.sha256` 两个文件解压到 `userpatches/extensions/d3588-graphics/`，在该目录执行 `sha256sum -c weston-nv15-arm64.tgz.sha256`，再将两者一起提交。该工作流只上传制品，不会推送到仓库。普通 Armbian 工作流不编译 Weston。
+将代码放到支持 ARM64 Linux runner 的仓库，手动运行 [Prebuild Weston NV15](../.github/workflows/prebuild-weston.yml)。下载产物后把 ZIP 中的 `.tgz` 和 `.tgz.sha256` 两个文件解压到 `userpatches/extensions/rkx-graphics/`，在该目录执行 `sha256sum -c weston-nv15-arm64.tgz.sha256`，再将两者一起提交。该工作流只上传制品，不会推送到仓库。普通 Armbian 工作流不编译 Weston。

@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # 构建时只安装 ATV 工具和依赖，Android 镜像由用户在板上导入。
 function post_install_kernel_debs__zz_d3588_atv() {
     local root="${SDCARD:?}" src="${EXTENSION_DIR:?}" lib=/usr/local/lib/d3588-atv f
@@ -5,7 +6,8 @@ function post_install_kernel_debs__zz_d3588_atv() {
         -n ${root//\//} && -f ${root}/etc/debian_version ]] || exit_with_error 'Invalid D3588 ATV target'
 
     (cd "$src" && sha256sum -c vendor-nv15-overlay.tgz.sha256) || exit_with_error 'Invalid ATV overlay'
-    for f in startup.sh hdmi-sink.awk manifest.json media_codecs.xml vendor-nv15-overlay.tgz import.py install-atv.sh; do
+    (cd "$src/apks" && sha256sum -c SHA256SUMS) || exit_with_error 'Invalid ATV APKs'
+    for f in apks/aerial-standard.apk apks/dangbei.apk apps.sh splash.py startup.sh hdmi-sink.awk manifest.json media_codecs.xml vendor-nv15-overlay.tgz import.py install-atv.sh; do
         install -Dm0644 "$src/$f" "$root$lib/$f" || exit_with_error 'Cannot stage ATV file' "$f"
     done
     install -Dm0755 "$src/atv" "$root/usr/local/bin/atv" || exit_with_error 'Cannot install atv'

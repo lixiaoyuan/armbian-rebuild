@@ -1,3 +1,14 @@
+#!/usr/bin/env bash
+# Block vendor userspace before the graphics and ATV installers invoke apt.
+function pre_install_kernel_debs__d3588() {
+	mkdir -p "$SDCARD/etc/apt/preferences.d"
+	cat > "$SDCARD/etc/apt/preferences.d/d3588-no-libmali" <<'EOF'
+Package: *libmali*:any
+Pin: version *
+Pin-Priority: -1
+EOF
+}
+
 # Server 和 ATV 共用图形环境。根文件系统缓存解包后，在目标系统中安装。
 function post_install_kernel_debs__d3588_graphics() {
 	[[ ${BOARD} == orangepi5-plus && ${RELEASE} == trixie && ${BUILD_DESKTOP:-no} != yes ]] || return 0
@@ -17,4 +28,13 @@ function post_install_kernel_debs__d3588_graphics() {
 	install -Dm0644 "${src}/weston-waydroid.ini" "${root}/etc/xdg/weston/waydroid.ini" || exit_with_error "Cannot install Weston config"
 	install -Dm0644 "${src}/display.sh" "${root}/usr/local/lib/d3588-graphics/display.sh" || exit_with_error "Cannot install DRM selector"
 	install -Dm0755 "${src}/d3588-weston" "${root}/usr/local/bin/d3588-weston" || exit_with_error "Cannot install Weston launcher"
+}
+
+function pre_umount_final_image__rkx_graphics() {
+	local library
+	# Read dpkg status directly. Include held packages, ignore removed packages with residual config.
+	awk '/^Package: / {pkg=tolower($2)} /^Status: / && $4=="installed" && pkg ~ /libmali/ {print pkg; exit 1}' \
+		"$MOUNT/var/lib/dpkg/status" || exit_with_error 'Cannot rule out installed libmali package'
+	library=$(find "$MOUNT" -xdev -iname 'libmali*.so*' -print -quit) || exit_with_error 'Cannot scan image for libmali'
+	[[ -z $library ]] || exit_with_error 'Forbidden libmali library' "$library"
 }

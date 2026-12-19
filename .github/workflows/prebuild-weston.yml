@@ -14,5 +14,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: weston-nv15-arm64
-          path: userpatches/extensions/d3588-graphics/weston-nv15-arm64.tgz*
+          path: userpatches/extensions/rkx-graphics/weston-nv15-arm64.tgz*
           if-no-files-found: error

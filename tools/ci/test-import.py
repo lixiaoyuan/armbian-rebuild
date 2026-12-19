@@ -4,9 +4,10 @@ import runpy
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import call, patch
 from xml.etree import ElementTree
 
-src = Path('userpatches/extensions/d3588-atv')
+src = Path('userpatches/extensions/rkx-atv')
 module = runpy.run_path(str(src/'import.py'))
 codecs = ElementTree.parse(src/'media_codecs.xml')
 assert {x.get('type') for x in codecs.findall('./Decoders/MediaCodec')} == {'video/avc','video/hevc'}
@@ -40,3 +41,27 @@ with tempfile.TemporaryDirectory() as folder:
         'vendor/etc/media_codecs_rkmpp.xml',
     ):
         assert (ov/rel).is_file(), f'Missing overlay file: {rel}'
+
+# A normal import and --resume share initialize(). The verify path must stay offline.
+with tempfile.TemporaryDirectory() as tmp:
+    base = Path(tmp)
+    mark = base / 'pending'
+    mark.touch()
+    (base / 'waydroid.cfg').touch()
+    for key in ('system', 'vendor'):
+        (base / (key + '.img')).write_bytes(key.encode())
+    with patch.dict(module['initialize'].__globals__, MARK=mark, WORK=base, IMAGES=base,
+                    CODECS=base/'media_codecs.xml', OVERLAY_BUNDLE=base/'unused'), \
+            patch('subprocess.run') as run:
+        module['initialize']()
+        assert not mark.exists()
+        assert run.call_args_list == [
+            call(['waydroid', 'init', '-i', str(base), '-s', 'GAPPS'], check=True),
+            call(['systemctl', 'enable', '--now', 'd3588-atv.service'], check=True),
+            call(['/usr/local/bin/atv', 'apps'], check=True),
+        ]
+        run.reset_mock()
+        with patch('sys.argv', ['import.py', '--verify', tmp]), \
+                patch.dict(module['main'].__globals__, unpack=lambda source: None):
+            module['main']()
+        run.assert_not_called()

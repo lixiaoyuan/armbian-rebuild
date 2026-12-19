@@ -107,7 +107,14 @@ def initialize():
         CODECS.chmod(0o644)
     install_vendor_overlay(OVERLAY_BUNDLE, WORK / 'overlay')
     MARK.unlink()
-    print('Ready. Connect HDMI and run sudo atv start. Autostart stays off.')
+    # _up 要求初始化标记已清除。服务就绪后才向 Android 安装应用。
+    try:
+        subprocess.run(['systemctl', 'enable', '--now', 'd3588-atv.service'], check=True)
+        subprocess.run(['/usr/local/bin/atv', 'apps'], check=True)
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit('Images imported. Check HDMI and sudo atv log, then retry with '
+                         'sudo atv enable && sudo atv start && sudo atv apps. Do not re-import.') from exc
+    print('Android TV ready. Autostart enabled.')
 
 
 def main():

@@ -6,7 +6,7 @@ import sys
 
 BASE = 'rk3588-lz-d3588.dtb'
 R1 = 'rk3588-lz-d3588-R1.dtb'
-DTB_DIR = Path(__file__).resolve().parents[2] / 'userpatches/extensions/custom-lz-dtb'
+DTB_DIR = Path(__file__).resolve().parents[2] / 'userpatches/extensions/rkx-dtb'
 
 
 def verified(path, digest):

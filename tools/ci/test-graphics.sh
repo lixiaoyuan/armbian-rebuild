@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 t=$(mktemp -d)
 trap 'rm -rf -- "$t"' EXIT
-src=userpatches/extensions/d3588-graphics
+src=userpatches/extensions/rkx-graphics
 mkdir -p "$t"/{card0,card3,renderD129}/device "$t"/{card0-HDMI-A-1,card3-HDMI-A-1,card3-HDMI-A-2}
 echo DRIVER=simple-framebuffer > "$t/card0/device/uevent"
 echo DRIVER=rockchip-drm > "$t/card3/device/uevent"
@@ -34,7 +34,7 @@ Sink #3
     Properties:
         alsa.card_name = "rockchip,hdmi1"
 EOF
-sink() { awk -v port="$1" -f userpatches/extensions/d3588-atv/hdmi-sink.awk; }
+sink() { awk -v port="$1" -f userpatches/extensions/rkx-atv/hdmi-sink.awk; }
 [[ $(sink 0 < "$t/sinks") == alsa_output.platform-hdmi0-sound.hdmi-stereo ]]
 [[ $(sink 1 < "$t/sinks") == alsa_output.platform-sound.pro-output-0 ]]
 if head -n4 "$t/sinks" | sink 1; then exit 1; fi
@@ -70,7 +70,7 @@ EXTENSION_DIR=$t/graphics
 mkdir -p "$EXTENSION_DIR"
 cp "$src"/*.sh "$src"/*.ini "$src/d3588-weston" "$EXTENSION_DIR/"
 cp "$src/install-weston-nv15.py" "$EXTENSION_DIR/"
-. "$src/d3588-graphics.sh"
+. "$src/rkx-graphics.sh"
 archive=$EXTENSION_DIR/weston-nv15-arm64.tgz
 reject_weston() {
     if (post_install_kernel_debs__d3588_graphics) 2>"$t/error"; then
@@ -109,8 +109,8 @@ post_install_kernel_debs__d3588_graphics
 sh -n "$SDCARD/usr/local/bin/d3588-weston"
 sh -n "$SDCARD/usr/local/lib/d3588-graphics/display.sh"
 bash -n packages/weston-nv15/build.sh
-EXTENSION_DIR=userpatches/extensions/d3588-atv
-. "$EXTENSION_DIR/d3588-atv.sh"
+EXTENSION_DIR=userpatches/extensions/rkx-atv
+. "$EXTENSION_DIR/rkx-atv.sh"
 post_install_kernel_debs__zz_d3588_atv
 [[ $(<"$EXTENSION_DIR/hdmi-sink.awk") == "$(<"$SDCARD/usr/local/lib/d3588-atv/hdmi-sink.awk")" ]]
 [[ -s $SDCARD/usr/local/lib/d3588-atv/vendor-nv15-overlay.tgz ]]

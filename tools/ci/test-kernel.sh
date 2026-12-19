@@ -2,7 +2,14 @@
 # Exercise the extension at both kernel artifact and final filesystem boundaries.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-source userpatches/extensions/custom-lz-dtb/custom-lz-dtb.sh
+for ext in rkx-kernel rkx-dtb rkx-graphics rkx-aic8800 rkx-uboot; do
+    source "userpatches/extensions/$ext/$ext.sh"
+done
+check_image() {
+    pre_umount_final_image__rkx_dtb
+    pre_umount_final_image__rkx_kernel
+    pre_umount_final_image__rkx_graphics
+}
 t=$(mktemp -d)
 trap 'cd /; rm -rf -- "$t"' EXIT
 cd "$t"
@@ -73,23 +80,23 @@ cp "$EXTENSION_DIR/${dtb##*/}" "$MOUNT/boot/dtb/$dtb"
 printf 'fdtfile=%s\nserialcon=ttyS2\n' "$dtb" > "$MOUNT/boot/armbianEnv.txt"
 pre_install_kernel_debs__d3588
 grep -Fxq 'Pin-Priority: -1' "$MOUNT/etc/apt/preferences.d/d3588-no-libmali"
-pre_umount_final_image__d3588
+check_image
 printf stale > "$MOUNT/boot/dtb/$dtb"
-reason=DTB reject pre_umount_final_image__d3588
+reason=DTB reject check_image
 cp "$EXTENSION_DIR/${dtb##*/}" "$MOUNT/boot/dtb/$dtb"
 echo 'serialcon=ttyFIQ0' >> "$MOUNT/boot/armbianEnv.txt"
-reason=serialcon reject pre_umount_final_image__d3588
+reason=serialcon reject check_image
 sed -i '$d' "$MOUNT/boot/armbianEnv.txt"
 rm "$fw"
-reason=mali_csffw reject pre_umount_final_image__d3588
+reason=mali_csffw reject check_image
 printf firmware > "$fw"
 for file in "$modules/mali_kbase.ko.xz" "$modules/mali.ko" "$MOUNT/usr/lib/libMali.so.1"; do
     touch "$file"
-    reason=${file##*/} reject pre_umount_final_image__d3588
+    reason=${file##*/} reject check_image
     rm "$file"
 done
 printf '\nPackage: libmali-valhall-g610\nStatus: hold ok installed\n' >> "$MOUNT/var/lib/dpkg/status"
-reason=libmali reject pre_umount_final_image__d3588
+reason=libmali reject check_image
 rm "$modules/panthor.ko.zst"
 reason=panthor reject post_kernel_deb_callback__d3588
 

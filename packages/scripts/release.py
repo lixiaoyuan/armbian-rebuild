@@ -11,8 +11,8 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLES = {
-    'android': ('d3588-atv', 'vendor-nv15-overlay.tgz'),
-    'linux': ('d3588-graphics', 'weston-nv15-arm64.tgz'),
+    'android': ('rkx-atv', 'vendor-nv15-overlay.tgz'),
+    'linux': ('rkx-graphics', 'weston-nv15-arm64.tgz'),
 }
 VENDOR = {
     'vendor/bin/hw/android.hardware.media.c2-rkmpp-service',

@@ -1,6 +1,6 @@
 # D-3588 蓝牙遥控器故障记录与验收
 
-[首页](../README.md) · [硬件验收](HARDWARE.md) · [构建扩展](../userpatches/extensions/custom-lz-dtb/custom-lz-dtb.sh) · [补丁和按键规则](../userpatches/extensions/custom-lz-dtb/bluetooth/)
+[首页](../README.md) · [硬件验收](HARDWARE.md) · [构建扩展](../userpatches/extensions/rkx-aic8800/rkx-aic8800.sh) · [蓝牙补丁](../userpatches/extensions/rkx-aic8800/bluetooth/)
 
 ## 2026-12-19 实机结论
 
@@ -27,6 +27,17 @@ Liontron D-3588，RK3588，eMMC，Debian 13，`6.1.172-vendor-rk35xx`，BlueZ 5.
 新补丁下，抓包显示客户端 MTU 517、服务端 28，短读取成功。单独读取本机发现的句柄 `0x002a`，约 151 ms 后控制器报告 `Connection Terminated due to MIC Failure (0x3d)`，期间没有收到相应的 ATT Error Response。BlueZ 随后报 `0x0e`，不能把回调错误当成遥控器发回的拒绝。句柄可能随固件变化。仅替换补丁和配套表，保留内核、BlueZ、Wi-Fi `fmacfw.bin`、ADID 和绑定，重启后 HID 注册成功。证据支持这套硬件的固件兼容性问题，未定位到固件内部代码。
 
 不强制 `ExchangeMTU=23`，实测引发 `L2CAP_OPTIONS` 参数错误且适配器无法注册。清理 GATT 缓存、强制 `UserspaceHID=true` 和 `JustWorksRepairing=always` 都没有解决描述符读取问题。后者放宽重新配对策略，已撤销。镜像不包含绑定数据库、密钥、个人 MAC 或原始抓包。
+
+## ATV 首次自动配对（待板测）
+
+新构建的 ATV 镜像在 Linux 启动时独立运行 `d3588-remote-pair.service`，无需导入 Android 或启用桌面自启。Server 版继续用下文的 `bluetoothctl`。目前没有 HDMI 配对提示。
+
+1. 在可信环境内开机，附近只让一台目标遥控器进入配对模式。系统发现已有 CMCC 绑定就退出，否则每次开机扫描 60 秒。开机后在扫描期间按住遥控器的配对组合键，指示灯快闪就松手。若错过，可再次触发遥控器配对模式或重启再试。
+2. `sudo journalctl -b -u d3588-remote-pair` 可查本次结果。扫描超时不阻塞桌面。自动扫描结束后可运行 `sudo atv pair` 手动开启新窗口，看到 `Scanning` 再按组合键。手动模式允许添加新遥控器，保留旧绑定。两个会话不能同时运行。
+3. 新设备需在本次扫描中广播，名称为 `CMCC_Voice_Remote`，有 UUID 列表时须含 HID。发现候选后等约 1 秒，若同时发现多个匹配设备则退出。名称和广播可仿冒，无屏配对无法验证操作者身份。公共环境可用 `sudo systemctl disable --now d3588-remote-pair.service` 关闭自动扫描，手动命令仍可用。
+4. 程序核对连接、绑定、HID 服务和地址相同的 `0005:0416:0300` 输入节点后才设为信任。若已配对但输入验证失败，绑定会保留，重复 `atv pair` 会略过它。短按方向键唤醒，执行 `bluetoothctl info MAC`，必要时执行 `bluetoothctl connect MAC`。按下文检查固件、输入节点及按键，确认设备正确后执行 `bluetoothctl trust MAC`。不要删除可用绑定。
+
+板测时分别检查无绑定首次配对、空扫超时、重启跳过已有绑定、休眠唤醒、确认键和断电冷启动。离线模拟测试不能证明实际广播、输入节点地址或回连行为。
 
 ## 配对与分层验收
 
@@ -70,13 +81,13 @@ sudo evtest /dev/input/$e
 
 ## 构建、更新与回滚
 
-Server、ATV 共用 `custom-lz-dtb`。在安装 AIC8800 模块后校验[补丁摘要](../userpatches/extensions/custom-lz-dtb/bluetooth/SHA256SUMS)，覆盖 SDIO `aic8800` 目录的两份 U03 补丁，安装[按键规则](../userpatches/extensions/custom-lz-dtb/bluetooth/90-d3588-cmcc.hwdb)并更新目标 hwdb。规则匹配所有同型号同版本设备。未改 DC、D80、USB 或 Wi-Fi 固件。运行 `bash tools/ci/test-bluetooth.sh` 验证安装和损坏拒绝，`bash tools/ci/test.sh` 执行离线套件。
+Server、ATV 共用 `rkx-aic8800`。在安装 AIC8800 模块后校验[补丁摘要](../userpatches/extensions/rkx-aic8800/bluetooth/SHA256SUMS)，覆盖 SDIO `aic8800` 目录的两份 U03 补丁，由 `rkx-remote` 安装[按键规则](../userpatches/extensions/rkx-remote/90-d3588-cmcc.hwdb)并更新目标 hwdb。规则匹配所有同型号同版本设备。未改 DC、D80、USB 或 Wi-Fi 固件。运行 `bash tools/ci/test-bluetooth.sh` 验证安装和损坏拒绝，`bash tools/ci/test.sh` 执行离线套件。
 
 已有系统可在仓库根目录执行下列步骤。先确认芯片、目录及原文件与本记录相符。若系统将补丁打入 initramfs，需按该系统的引导流程同步更新。实测板未内置。驱动包升级可能覆盖补丁，升级后复核摘要和启动日志。
 
 ```bash
 set -e
-src=$PWD/userpatches/extensions/custom-lz-dtb/bluetooth
+src=$PWD/userpatches/extensions/rkx-aic8800/bluetooth
 fw=/usr/lib/firmware/aic8800_fw/SDIO/aic8800
 rule=/etc/udev/hwdb.d/90-d3588-cmcc.hwdb
 (cd "$src" && sha256sum -c SHA256SUMS)
@@ -86,7 +97,7 @@ sudo cp -a "$fw/fw_patch_u03.bin" "$fw/fw_patch_table_u03.bin" "$backup/"
 if sudo test -f "$rule"; then sudo cp -a "$rule" "$backup/"; fi
 sudo install -m644 "$src/fw_patch_u03.bin" "$src/fw_patch_table_u03.bin" "$fw/"
 (cd "$fw" && sha256sum -c "$src/SHA256SUMS")
-sudo install -Dm644 "$src/90-d3588-cmcc.hwdb" "$rule"
+sudo install -Dm644 "$PWD/userpatches/extensions/rkx-remote/90-d3588-cmcc.hwdb" "$rule"
 sudo systemd-hwdb update
 ```
 

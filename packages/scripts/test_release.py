@@ -7,7 +7,7 @@ from pathlib import Path
 from release import process, BUNDLES, WESTON
 
 ROOT = Path(__file__).resolve().parents[2]
-ATV = ROOT / 'userpatches/extensions/d3588-atv'
+ATV = ROOT / 'userpatches/extensions/rkx-atv'
 
 
 class ReleaseTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class ReleaseTests(unittest.TestCase):
         self.dist = self.root / 'dist'
         self.ext = self.root / 'extensions'
         self.name = BUNDLES['android'][1]
-        self.out = self.ext / 'd3588-atv' / self.name
+        self.out = self.ext / 'rkx-atv' / self.name
         self.src = self.dist / 'android'
         self.unpack = runpy.run_path(str(ATV / 'import.py'))['install_vendor_overlay']
         self.unpack(ATV / self.name, self.src)
@@ -59,9 +59,9 @@ class ReleaseTests(unittest.TestCase):
             target.write_bytes(elf)
         for action in ('pack', 'verify', 'deploy'):
             process(action, ['linux'], self.dist, self.ext)
-        script = ROOT / 'userpatches/extensions/d3588-graphics/install-weston-nv15.py'
+        script = ROOT / 'userpatches/extensions/rkx-graphics/install-weston-nv15.py'
         installer = runpy.run_path(str(script))['install']
-        archive = self.ext / 'd3588-graphics' / BUNDLES['linux'][1]
+        archive = self.ext / 'rkx-graphics' / BUNDLES['linux'][1]
         installer.__globals__['ARCHIVE'] = archive
         image = self.root / 'image'
         image.mkdir()

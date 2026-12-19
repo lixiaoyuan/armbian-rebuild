@@ -51,8 +51,8 @@ flowchart TD
     A["本地构建或 GitHub Actions"] --> B["准备 armbian/build 和 armbian/os"]
     B --> C["运行自检，合并上游和项目 userpatches"]
     C --> D{"prepare.sh 选择版本"}
-    D -->|server| E["三个公共扩展"]
-    D -->|atv| F["三个公共扩展 + d3588-atv"]
+    D -->|server| E["八个公共扩展"]
+    D -->|atv| F["八个公共扩展 + rkx-atv"]
     E --> G["compile.sh build opi5plus"]
     F --> G
     G --> H["构建或复用组件，执行扩展钩子，生成镜像"]
@@ -73,14 +73,19 @@ flowchart TD
 
 ## 构建插件
 
-Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepare.sh) 生成 `ENABLE_EXTENSIONS` 列表，框架在相应阶段调用扩展中的钩子函数。只有启用的扩展才参与构建。
+Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepare.sh) 生成 `ENABLE_EXTENSIONS` 列表，框架在相应阶段调用扩展中的钩子函数。本仓库的扩展统一使用 `rkx-` 前缀。板上命令、服务名和安装路径保持兼容。
 
 | 扩展 | 启用版本 | 作用与源码入口 |
 | --- | --- | --- |
 | `radxa-aic8800` | 两版 | Armbian 上游扩展，按[板级配置](userpatches/config-opi5plus.conf)安装 AIC8800 SDIO 驱动并配置蓝牙。 |
-| `custom-lz-dtb` | 两版 | [板级钩子](userpatches/extensions/custom-lz-dtb/custom-lz-dtb.sh)选择厂商 U-Boot，配置 Loader，修正 SDIO 参数并重编 DKMS，安装 BSP 专用 DTB 和 RTC 服务。 |
-| `d3588-graphics` | 两版 | [图形钩子](userpatches/extensions/d3588-graphics/d3588-graphics.sh)在目标根文件系统中运行[安装脚本](userpatches/extensions/d3588-graphics/install-graphics.sh)，部署 [Weston 启动器](userpatches/extensions/d3588-graphics/d3588-weston)和[全屏配置](userpatches/extensions/d3588-graphics/weston-waydroid.ini)。见[上板验收步骤](userpatches/extensions/d3588-graphics/README.md)。 |
-| `d3588-atv` | 仅 ATV | [ATV 钩子](userpatches/extensions/d3588-atv/d3588-atv.sh)复制管理工具和配置，在目标系统内运行[依赖安装脚本](userpatches/extensions/d3588-atv/install-atv.sh)。默认关闭自启，刷机后再初始化 Android。 |
+| `rkx-uboot` | 两版 | [构建钩子](userpatches/extensions/rkx-uboot/rkx-uboot.sh)选择厂商 U-Boot，配置 Loader 和按键。 |
+| `rkx-kernel` | 两版 | [构建钩子](userpatches/extensions/rkx-kernel/rkx-kernel.sh)配置并校验内核、Panthor 固件和源码版本，提供目标内核 ABI 查询。 |
+| `rkx-dtb` | 两版 | [构建钩子](userpatches/extensions/rkx-dtb/rkx-dtb.sh)安装 BSP 设备树，设置并校验启动参数和 DTB 摘要。 |
+| `rkx-rtc` | 两版 | [构建钩子](userpatches/extensions/rkx-rtc/rkx-rtc.sh)安装并启用 HYM8563 重新绑定服务。 |
+| `rkx-aic8800` | 两版 | [构建钩子](userpatches/extensions/rkx-aic8800/rkx-aic8800.sh)调整 SDIO 时序，使用 rkx-kernel 的 ABI 重建 DKMS 模块，校验并安装蓝牙补丁。 |
+| `rkx-remote` | 两版 | [构建钩子](userpatches/extensions/rkx-remote/rkx-remote.sh)安装 CMCC 按键映射，仅 ATV 安装并启用自动配对服务。 |
+| `rkx-graphics` | 两版 | [图形钩子](userpatches/extensions/rkx-graphics/rkx-graphics.sh)在目标根文件系统中运行[安装脚本](userpatches/extensions/rkx-graphics/install-graphics.sh)，部署 [Weston 启动器](userpatches/extensions/rkx-graphics/d3588-weston)和[全屏配置](userpatches/extensions/rkx-graphics/weston-waydroid.ini)。见[上板验收步骤](userpatches/extensions/rkx-graphics/README.md)。 |
+| `rkx-atv` | 仅 ATV | [ATV 钩子](userpatches/extensions/rkx-atv/rkx-atv.sh)复制管理工具和配置，在目标系统内运行[依赖安装脚本](userpatches/extensions/rkx-atv/install-atv.sh)。默认关闭自启，刷机后再初始化 Android。 |
 
 ### 按构建阶段定位钩子
 
@@ -96,8 +101,8 @@ Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepa
 | 修改内核、固件或蓝牙串口 | [config-opi5plus.conf](userpatches/config-opi5plus.conf)指定 `vendor`、完整固件、内核头文件和蓝牙 UART `/dev/ttyS4`。升级内核时同步检查[打包脚本](tools/ci/package.sh)、[测试样例](tools/ci/test.sh)和[发布工作流](.github/workflows/build-armbian.yml)中的版本限制。 |
 | 新增插件或改变版本组合 | 在 [extensions](userpatches/extensions/) 中放置扩展，由 [prepare.sh](tools/ci/prepare.sh) 选择启用版本，并在[离线自检](tools/ci/test.sh)中覆盖两个变体。 |
 | 更新设备树 | 按 [BSP 编译说明](dts/README.md)同步更新 DTS、DTB 和 [STABLE.sha256](dts/STABLE.sha256)。构建直接安装仓库中的二进制。 |
-| 排查 Android 导入 | [manifest.json](userpatches/extensions/d3588-atv/manifest.json)记录两个 ZIP 的文件名、哈希和解压后大小。[import.py](userpatches/extensions/d3588-atv/import.py)校验并导入镜像，初始化 Waydroid，安装[解码器配置](userpatches/extensions/d3588-atv/media_codecs.xml)。 |
-| 排查 ATV 启停 | [systemd 服务](userpatches/extensions/d3588-atv/d3588-atv.service)调用 [atv](userpatches/extensions/d3588-atv/atv) 的 `_up` 和 `_down`，管理 HDMI 音频、容器、tty8、Weston 和 Android 会话，停止时恢复宿主机状态。 |
+| 排查 Android 导入 | [manifest.json](userpatches/extensions/rkx-atv/manifest.json)记录两个 ZIP 的文件名、哈希和解压后大小。[import.py](userpatches/extensions/rkx-atv/import.py)校验并导入镜像，初始化 Waydroid，安装[解码器配置](userpatches/extensions/rkx-atv/media_codecs.xml)。 |
+| 排查 ATV 启停 | [systemd 服务](userpatches/extensions/rkx-atv/d3588-atv.service)调用 [atv](userpatches/extensions/rkx-atv/atv) 的 `_up` 和 `_down`，管理 HDMI 音频、容器、tty8、Weston 和 Android 会话，停止时恢复宿主机状态。 |
 
 在装有 `dtc`、`rsync`、`xz` 和 Python 3 的 Linux 环境中，可从仓库根目录运行 `bash tools/ci/test.sh`。它用临时目录测试两版配置、设备树、部分安装钩子、[ZIP 导入校验](tools/ci/test-import.py)和打包规则。完整镜像构建、启动和硬件验收仍需单独进行。
 
@@ -117,7 +122,7 @@ Armbian 把构建插件称为扩展（extension）。[prepare.sh](tools/ci/prepa
 | PipeWire、WirePlumber 与 HDMI 音频 | 不配置 ATV 音频 | 预装音频组件；启动 ATV 时按已连接端口选择 HDMI 音频，不可用时保留原输出 |
 | Android TV 16 离线初始化 | 不提供导入工具 | 手动上传两个 ZIP；`atv import` 校验、解压并初始化 Waydroid |
 | H.264 / H.265 解码器注册 | 不适用 | 导入时写入 `media_codecs.xml`，注册 FFmpeg 解码器；不等于已启用 RK3588 硬解 |
-| `atv` 命令与 `d3588-atv.service` | 不安装 | 支持启停、重启、状态和日志；默认不自启，初始化后可用 `sudo atv enable` 开启、`sudo atv disable` 关闭开机自启 |
+| `atv` 命令与 `d3588-atv.service` | 不安装 | 支持启停、重启、状态和日志；导入后开机自动进入 Android，无需本地登录；`sudo atv disable` 可关闭自启 |
 
 ### 刷机前后核对
 
@@ -162,10 +167,10 @@ scp .\lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip .\lineage-23.2
 用刚才接收文件的同一用户执行：
 
 ```bash
-sudo atv import "$HOME/atv" && sudo atv start
+sudo atv import "$HOME/atv"
 sudo atv status
 ```
 
-`atv import` 会校验两个 ZIP、解压镜像并离线初始化 Waydroid。看到 `Container: RUNNING` 后，在电视上完成 Android TV 首次设置。
+导入前接好 HDMI。`atv import` 校验并解压两个 ZIP、初始化 Waydroid、启用开机自启并立即启动 Android，随后离线安装 Aerial 和当贝市场，设置默认桌面并禁用配对页和 Google Play 商店。如果电视显示首次设置向导，按提示完成一次。
 
-默认手动启动。以后重启板子只需执行 `sudo atv start`，无需再次导入。若启动失败，用 `sudo atv log` 查看日志。
+以后开机自动进入 Android，无需在电视上登录 Linux。通过 SSH 运行 `sudo atv status` 或 `sudo atv log` 检查服务。旧板补装和恢复方法见[ATV 应用配置](docs/WAYDROID.md#安装-aerial-桌面和当贝市场)。

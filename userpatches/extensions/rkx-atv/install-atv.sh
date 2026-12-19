@@ -17,7 +17,10 @@ fi
 
 apt-get -y --no-remove --no-install-recommends -o Acquire::Retries=3 install \
   waydroid/trixie-backports lxc dnsmasq-base iproute2 iptables pipewire-audio wireplumber \
-  pulseaudio-utils alsa-utils dbus-user-session libpam-systemd kbd procps python3
+  pulseaudio-utils alsa-utils dbus-user-session libpam-systemd kbd procps python3 python3-dbus python3-gi gir1.2-glib-2.0 python3-pygame fonts-dejavu-core
+
+# 配对独立于 Android 初始化和桌面自启。
+/usr/bin/python3 -I -c 'import dbus.service, dbus.mainloop.glib; from gi.repository import GLib'
 
 # 离线禁用自启，容器和音频服务由 atv start 按需启动。
 for unit in lxc-monitord lxc-net lxc waydroid-container d3588-atv; do

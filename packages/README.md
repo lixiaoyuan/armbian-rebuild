@@ -7,7 +7,7 @@ make -C packages doctor-linux
 make -C packages release-linux
 ```
 
-首次生成前请阅读 [Linux 构建要求](LINUX.md)。发布完成后将 `userpatches/extensions/d3588-graphics/` 下的 `weston-nv15-arm64.tgz` 和 `weston-nv15-arm64.tgz.sha256` 一起提交，Server 和 ATV 就能复用。缺少任一文件会停止镜像安装。此流程只移除了 Weston 源码编译，Armbian 和系统软件包仍有各自的下载需求。
+首次生成前请阅读 [Linux 构建要求](LINUX.md)。发布完成后将 `userpatches/extensions/rkx-graphics/` 下的 `weston-nv15-arm64.tgz` 和 `weston-nv15-arm64.tgz.sha256` 一起提交，Server 和 ATV 就能复用。缺少任一文件会停止镜像安装。此流程只移除了 Weston 源码编译，Armbian 和系统软件包仍有各自的下载需求。
 
 ## 常用命令
 
@@ -31,7 +31,7 @@ make -C packages release-linux
 
 | 来源 | 镜像输入 | 生效时机 |
 |---|---|---|
-| [Weston 补丁](weston-nv15/patches/weston-14-nv15.patch) | `d3588-graphics/weston-nv15-arm64.tgz` | [镜像安装](../userpatches/extensions/d3588-graphics/install-weston-nv15.py)时校验并解压到 `/opt/weston-nv15` |
-| [Codec2](c2-rkmpp/)、MPP、[minigbm](minigbm/patches/)、[HWC](waydroid-hwc/patches/) | `d3588-atv/vendor-nv15-overlay.tgz` | 构建时校验和预置，首次 `sudo atv import DIR` 时写入 Waydroid overlay |
+| [Weston 补丁](weston-nv15/patches/weston-14-nv15.patch) | `rkx-graphics/weston-nv15-arm64.tgz` | [镜像安装](../userpatches/extensions/rkx-graphics/install-weston-nv15.py)时校验并解压到 `/opt/weston-nv15` |
+| [Codec2](c2-rkmpp/)、MPP、[minigbm](minigbm/patches/)、[HWC](waydroid-hwc/patches/) | `rkx-atv/vendor-nv15-overlay.tgz` | 构建时校验和预置，首次 `sudo atv import DIR` 时写入 Waydroid overlay |
 
 打包和部署不验证真实设备的驱动、Android 平台 ABI 或 HDMI 输出。发布新组合前按 [P4 实机记录](../docs/P4-NATIVE-10BIT-NV15.md) 复测，保留能配套工作的 HWC 和 Weston 版本。

@@ -50,7 +50,7 @@ P3.2–P3.4 的命令和预期结果见[硬件验收第 4–6 节](docs/HARDWARE
 - [x] **确认 eMMC 基线。** 同一 H.264 样片三次均由 `c2.ffmpeg.h264.decoder` 输出 24 帧并收到 EOS，RKVDEC 中断无增量。已记录耗时、设备和服务身份。P3.3、P3.4 正式通过后在 SD 系统复测。
 - [x] **验证独立解码。** eMMC 临时挂载下，Android ARM64 MPP 的 24 帧 NV12 与软件参考逐字节一致，RKVDEC 中断 +24，内核无新增故障。原 vendor 未改，恢复配置后默认软解复测通过。
 - [x] **实现原生 10-bit（NV15）硬解与直通显示。** 详见 [P4 原生 10-bit 硬解记录](docs/P4-NATIVE-10BIT-NV15.md)：打通 `RKVDEC → Codec2 RKMPP (0x7F420015) → 64/32 位 minigbm (NV15) → Waydroid HWC (direct-display + wl_buffer.release sw_sync) → Weston 14 NV15 → VOP2 Esmart2-win0 → HDMI 10-bit` 全链路。
-- [x] **实机验证并接入构建脚本。** 当贝播放器（32 位）实测 4K 120 Mbps HEVC 10-bit 与 4K 140 Mbps H.264 均正常流畅播放、无闪烁/黑屏、进度条透明叠加正常；已将 `/opt/weston-nv15` 自动构建、`vendor-nv15-overlay.tgz` 离线部署和 `/dev/mpp_service` 挂载接入 `d3588-graphics` / `d3588-atv` 扩展。后续重编镜像后在独立 SD 卡复验。
+- [x] **实机验证并接入构建脚本。** 当贝播放器（32 位）实测 4K 120 Mbps HEVC 10-bit 与 4K 140 Mbps H.264 均正常流畅播放、无闪烁/黑屏、进度条透明叠加正常；已将 `/opt/weston-nv15` 自动构建、`vendor-nv15-overlay.tgz` 离线部署和 `/dev/mpp_service` 挂载接入 `rkx-graphics` / `rkx-atv` 扩展。后续重编镜像后在独立 SD 卡复验。
 
 ### P5 · 播放性能与稳定性
 
@@ -65,10 +65,10 @@ P3.2–P3.4 的命令和预期结果见[硬件验收第 4–6 节](docs/HARDWARE
 | 阶段 | 已有依据 | 可复用内容与限制 |
 | --- | --- | --- |
 | P0 基础系统 | 已建立本地和 CI 构建流程 | 复用[构建入口](docs/local-build.md)和打包规则，BSP 镜像另行验收 |
-| P1 图形 | `5c7e29d` 集成 Mesa 和 Weston | 复用[图形检查方法](userpatches/extensions/d3588-graphics/README.md)，未据此判定 BSP 通过 |
+| P1 图形 | `5c7e29d` 集成 Mesa 和 Weston | 复用[图形检查方法](userpatches/extensions/rkx-graphics/README.md)，未据此判定 BSP 通过 |
 | P2 ATV 集成 | `b66e204` 集成 Waydroid、LXC、音频与离线导入 | 保留原 ZIP 和管理工具 |
 | P2.1 Linux R1 | [旧环境短片记录](docs/archive/P2-R1.md)涵盖 H.264、HEVC、VP9 共 216 帧 | 可复用样片和校验思路，旧 DTB 与 Request 命令仅供历史复现 |
-| P2.2 组件注册 | [导入配置](userpatches/extensions/d3588-atv/media_codecs.xml)声明 AVC、HEVC 组件 | 注册只说明组件选择范围 |
+| P2.2 组件注册 | [导入配置](userpatches/extensions/rkx-atv/media_codecs.xml)声明 AVC、HEVC 组件 | 注册只说明组件选择范围 |
 | P2.3 Android 实测 | [旧环境测试](docs/archive/P2.3-ANDROID16.md)观察到 FFmpeg 软解，RKVDEC 中断为零 | 保留软件对照方法，在 BSP 上重测 |
 | P2.4 Request 移植 | [原计划](docs/archive/2026-12-15-p2.4-rkvdec.md)已归档，独立测试包已交叉编译，未完成板端验证 | 复用 [vendor 依赖分析](docs/archive/P2.4-VENDOR.md)，原 P2.5 性能测试目标纳入 P5 |
 

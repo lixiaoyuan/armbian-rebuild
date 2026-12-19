@@ -4,7 +4,9 @@
 
 ## 首次离线导入
 
-[清单](../userpatches/extensions/d3588-atv/manifest.json)固定了下载地址、SHA-256 和解压后大小。请保留两个 ZIP 的原名和内容。`MAINLINE` 是 Android vendor 文件名的一部分，宿主仍使用 Rockchip BSP 6.1。
+先接好 HDMI。正式导入和 `--resume` 完成初始化后会立即启动 ATV、开启开机自启并安装内置应用。`--verify` 仅校验 ZIP。
+
+[清单](../userpatches/extensions/rkx-atv/manifest.json)固定了下载地址、SHA-256 和解压后大小。请保留两个 ZIP 的原名和内容。`MAINLINE` 是 Android vendor 文件名的一部分，宿主仍使用 Rockchip BSP 6.1。
 
 - `lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip`
 - `lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip`
@@ -34,6 +36,52 @@ sudo atv log
 
 - 查看 Weston 日志里的 DRM 卡、HDMI 输出、Panthor 节点和 `GL renderer`。双屏同时接入时优先 HDMI-A-1，单接 HDMI-A-2 时选第二口。换线后执行 `sudo atv restart`。分别测试两口画面和声音。
 - 容器应为 `RUNNING`，能完成首次设置并操作全屏界面。检查 `atv status` 中的 Android 版本和 SurfaceFlinger `GLES:`。宿主与容器的渲染器需分别确认，`llvmpipe`、`softpipe` 和 `SwiftShader` 均不能作为硬件加速通过的证据。缺少渲染器信息时记为未验证。
-- 执行 `sudo atv stop`，确认恢复原终端且容器停止，再重复启动。默认不开机自启。需要时执行 `sudo atv enable` 并重启核对画面、声音和状态。`sudo atv disable` 取消下次开机启动，当前会话仍需单独停止。
+- 执行 `sudo atv stop`，确认恢复原终端且容器停止，再重复启动。通过 SSH 重启板子，无需本地登录，核对画面、声音和 `sudo atv status` 的 `Boot: enabled`。`sudo atv disable` 取消下次开机启动，当前会话仍需单独停止。
 
 宿主 Mesa 和 Android vendor 的图形栈各自独立。ZIP 校验通过无法证明 Android 16 已适配该内核。此阶段保留原媒体覆盖，不改 Android Codec2、FFmpeg 或编译 Android rkmpp。Linux MPP/RGA 验收和 Android 视频硬解分开记录。参见[硬件检查](HARDWARE.md)和[故障排查](TROUBLESHOOTING.md)。
+
+## Android TV 启动画面
+
+Weston 就绪后，[启动动画](../userpatches/extensions/rkx-atv/splash.py)在黑色背景上居中显示白色 Android TV 字样，每 3.2 秒完成一次亮度循环。Android 请求全屏后利用原有的 2 秒启动检查窗口退出，不等待动画播完。启动失败或停止 ATV 时也会清理动画。HDMI 建立连接及 Weston 启动前仍可能短暂黑屏。动画异常时用 `sudo atv log` 查看日志。
+
+旧板仅更新动画时，在板端仓库根目录通过 SSH 执行以下命令。重启 ATV 会中断当前播放，无需重新导入镜像。
+
+```bash
+src=userpatches/extensions/rkx-atv
+sudo apt-get install --no-install-recommends python3-pygame fonts-dejavu-core
+sudo install -Dm644 "$src/splash.py" /usr/local/lib/d3588-atv/splash.py
+sudo install -Dm755 "$src/atv" /usr/local/bin/atv
+sudo atv restart
+```
+
+## 安装 Aerial 桌面和当贝市场
+
+新镜像从 [apks](../userpatches/extensions/rkx-atv/apks/) 打包两个 APK，首次导入自动配置，日常开机不重装。`atv apps` 供补装或重试。
+
+| 内置应用 | 包名 | 来源 |
+|---|---|---|
+| Aerial TV 2.33 标准版 | `app.orchard.tv` | 本地已有的 `dist/aerial-standard.apk` |
+| 当贝市场 6.0.5 | `com.dangbeimarket` | [当贝更新服务器](https://apps.dangbei.net/update/dbmarket.apk) |
+
+更新应用时在 `apks` 目录执行 `sha256sum aerial-standard.apk dangbei.apk > SHA256SUMS`，一并提交 APK 和校验清单。构建时自动核对摘要。
+
+旧板已初始化时无需再次导入，在板端仓库根目录通过 SSH 执行以下命令。
+
+```bash
+src=userpatches/extensions/rkx-atv
+(cd "$src/apks" && sha256sum -c SHA256SUMS) || exit 1
+sudo install -Dm644 "$src/apps.sh" /usr/local/lib/d3588-atv/apps.sh
+sudo install -Dm644 -t /usr/local/lib/d3588-atv/apks "$src"/apks/*.apk
+sudo install -Dm755 "$src/atv" /usr/local/bin/atv
+sudo atv enable && sudo atv start && sudo atv apps
+```
+
+如需指定可信的外部 APK 目录，用 `sudo atv apps DIR`，文件名为 `aerial-standard.apk` 和 `dangbei.apk`。缺少文件时复用对应的已安装应用，有文件时覆盖安装并保留数据，不强制降级。仅操作 Android 用户 0。脚本设定并核对 HOME 后打开 Aerial，再禁用电视设置的添加配件界面和 Google Play 商店。原桌面和 Google Play 服务保留。Android 设置内手动添加配件也会受影响，宿主机仍可用 [BlueZ 配对遥控器](BLUETOOTH.md)。失败时已完成的步骤不会自动撤销，排除错误后可重新运行。
+
+重启 ATV 后检查配对页是否消失、主页键是否进入 Aerial、当贝市场能否打开。当前 GAPPS 镜像可按需逐项恢复。
+
+```bash
+sudo waydroid shell -- pm enable --user 0 com.android.tv.settings/.accessories.AddAccessoryActivity
+sudo waydroid shell -- pm enable --user 0 com.android.vending
+sudo waydroid shell -- cmd package set-home-activity --user 0 com.google.android.tvlauncher
+```
