@@ -2,7 +2,7 @@
 
 [首页](README.md) · [构建与发布](docs/BUILD.md) · [硬件验收](docs/HARDWARE.md) · [Android TV](docs/WAYDROID.md) · [变更记录](CHANGELOG.md)
 
-**2026-12-18 更新 · P3 独立 SD 验收待完成 · P4 Android 硬解实验进行中**
+**2026-12-19 更新 · P3 独立 SD 验收待完成 · P4 4K 10-bit (NV15) 硬解直通已打通并接入构建脚本**
 
 目标是在同一套 D-3588 板级配置上维护两个可独立构建、可恢复的版本。Server 提供稳定的 Debian 服务环境和按需启动的图形会话。ATV 增加 Waydroid Android TV 16，长期目标是让普通播放器稳定使用硬件解码，并保留软件回退。
 
@@ -49,8 +49,8 @@ P3.2–P3.4 的命令和预期结果见[硬件验收第 4–6 节](docs/HARDWARE
 
 - [x] **确认 eMMC 基线。** 同一 H.264 样片三次均由 `c2.ffmpeg.h264.decoder` 输出 24 帧并收到 EOS，RKVDEC 中断无增量。已记录耗时、设备和服务身份。P3.3、P3.4 正式通过后在 SD 系统复测。
 - [x] **验证独立解码。** eMMC 临时挂载下，Android ARM64 MPP 的 24 帧 NV12 与软件参考逐字节一致，RKVDEC 中断 +24，内核无新增故障。原 vendor 未改，恢复配置后默认软解复测通过。
-- [ ] **再选 Codec2 方案。** 根据原服务 ABI 和帧传递能力，评估扩展现有 FFmpeg 组件或独立 Codec2 组件。验证 DMA-BUF、同步及 Surface 输出，再决定是否优化零拷贝。
-- [ ] **验证默认播放路径。** 用普通播放器确认默认选中的组件、画面和硬件活动，测试关闭实验后端后的软件回退。按 H.264、HEVC、VP9 分别记录，单项通过不外推到其他格式。
+- [x] **实现原生 10-bit（NV15）硬解与直通显示。** 详见 [P4 原生 10-bit 硬解记录](docs/P4-NATIVE-10BIT-NV15.md)：打通 `RKVDEC → Codec2 RKMPP (0x7F420015) → 64/32 位 minigbm (NV15) → Waydroid HWC (direct-display + wl_buffer.release sw_sync) → Weston 14 NV15 → VOP2 Esmart2-win0 → HDMI 10-bit` 全链路。
+- [x] **实机验证并接入构建脚本。** 当贝播放器（32 位）实测 4K 120 Mbps HEVC 10-bit 与 4K 140 Mbps H.264 均正常流畅播放、无闪烁/黑屏、进度条透明叠加正常；已将 `/opt/weston-nv15` 自动构建、`vendor-nv15-overlay.tgz` 离线部署和 `/dev/mpp_service` 挂载接入 `d3588-graphics` / `d3588-atv` 扩展。后续重编镜像后在独立 SD 卡复验。
 
 ### P5 · 播放性能与稳定性
 
