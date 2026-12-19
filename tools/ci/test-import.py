@@ -29,3 +29,14 @@ with tempfile.TemporaryDirectory() as folder:
         try:module['unpack'](root)
         except SystemExit as e: print('Rejected:',e)
         else: raise AssertionError(mode)
+    ov = root/'overlay'
+    module['install_vendor_overlay'](src/'vendor-nv15-overlay.tgz', ov)
+    module['install_vendor_overlay'](src/'vendor-nv15-overlay.tgz', ov)
+    for rel in (
+        'vendor/lib64/libcodec2_rkmpp.so',
+        'vendor/lib64/libminigbm_gralloc_gbm_mesa.so',
+        'vendor/lib/libminigbm_gralloc_gbm_mesa.so',
+        'vendor/lib64/hw/hwcomposer.waydroid.so',
+        'vendor/etc/media_codecs_rkmpp.xml',
+    ):
+        assert (ov/rel).is_file(), f'Missing overlay file: {rel}'

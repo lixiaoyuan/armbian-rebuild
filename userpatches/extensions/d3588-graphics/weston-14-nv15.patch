@@ -1,0 +1,133 @@
+--- a/libweston/pixel-formats.c
++++ b/libweston/pixel-formats.c
+@@ -530,6 +530,13 @@
+ 		.chroma_order = ORDER_VU,
+ 	},
+ 	{
++		/* Packed 4:2:0, four 10-bit samples per five bytes. KMS only. */
++		DRM_FORMAT(NV15),
++		.num_planes = 2,
++		.hsub = 2,
++		.vsub = 2,
++	},
++	{
+ 		DRM_FORMAT(P010),
+ 		SAMPLER_TYPE(EGL_TEXTURE_Y_UV_WL),
+ 		.num_planes = 2,
+--- a/libweston/backend-drm/drm-internal.h
++++ b/libweston/backend-drm/drm-internal.h
+@@ -295,6 +295,7 @@
+ 	uint64_t modifier;
+ 	int width, height;
+ 	int fd;
++	bool owns_fd; /* Private PRIME namespace for direct NV15. */
+ 
+ 	uint32_t plane_mask;
+ 
+--- a/libweston/backend-drm/fb.c
++++ b/libweston/backend-drm/fb.c
+@@ -30,6 +30,8 @@
+ #include "config.h"
+ 
+ #include <stdint.h>
++#include <fcntl.h>
++#include <sys/stat.h>
+ 
+ #include <xf86drm.h>
+ #include <xf86drmMode.h>
+@@ -54,6 +56,8 @@
+ 	 * it is free to destroy our fb once it stops using it. */
+ 	if (fb->fb_id != 0 && !fb->backend->compositor->shutting_down)
+ 		drmModeRmFB(fb->fd, fb->fb_id);
++	if (fb->owns_fd)
++		close(fb->fd);
+ 	free(fb);
+ }
+ 
+@@ -425,6 +429,53 @@
+ 	ARRAY_COPY(import_mod.strides, dmabuf->attributes.stride);
+ 	ARRAY_COPY(import_mod.offsets, dmabuf->attributes.offset);
+ 
++	/* NV15 is scanout-only. Keep PRIME handles in a separate DRM file
++	 * description: closing them on the GBM fd can invalidate a BO owned
++	 * by Mesa. Closing this fd drops both planes, including aliased FDs. */
++	if (import_mod.format == DRM_FORMAT_NV15) {
++		struct stat st;
++
++		fb->fd = -1;
++		fb->format = pixel_format_get_info(DRM_FORMAT_NV15);
++		if (!fb->format || !dmabuf->direct_display ||
++		    import_mod.modifier != DRM_FORMAT_MOD_LINEAR ||
++		    import_mod.num_fds != 2 || import_mod.width % 4 ||
++		    import_mod.height % 2 || import_mod.width < device->min_width ||
++		    import_mod.width > device->max_width ||
++		    import_mod.height < device->min_height ||
++		    import_mod.height > device->max_height)
++			goto err_free;
++
++		fb->fd = open(device->drm.filename, O_RDWR | O_CLOEXEC | O_NOCTTY);
++		if (fb->fd < 0) {
++			weston_log("NV15: cannot open %s: %m\n", device->drm.filename);
++			goto err_free;
++		}
++		fb->owns_fd = true;
++		if (fstat(fb->fd, &st) || !S_ISCHR(st.st_mode) ||
++		    st.st_rdev != device->drm.devnum) {
++			weston_log("NV15: invalid scanout device %s\n", device->drm.filename);
++			goto err_free;
++		}
++		fb->width = import_mod.width;
++		fb->height = import_mod.height;
++		fb->modifier = import_mod.modifier;
++		fb->num_planes = 2;
++		for (i = 0; i < 2; i++) {
++			fb->strides[i] = import_mod.strides[i];
++			fb->offsets[i] = import_mod.offsets[i];
++			if (fb->strides[i] < (uint64_t)fb->width / 4 * 5 ||
++			    drmPrimeFDToHandle(fb->fd, import_mod.fds[i], &fb->handles[i]))
++				goto err_free;
++		}
++		if (drm_fb_addfb(device, fb) != 0) {
++			if (try_view_on_plane_failure_reasons)
++				*try_view_on_plane_failure_reasons |= FAILURE_REASONS_ADD_FB_FAILED;
++			goto err_free;
++		}
++		return fb;
++	}
++
+ 	fb->bo = gbm_bo_import(backend->gbm, GBM_BO_IMPORT_FD_MODIFIER,
+ 			       &import_mod, GBM_BO_USE_SCANOUT);
+ 	if (!fb->bo) {
+--- a/libweston/weston-direct-display.c
++++ b/libweston/weston-direct-display.c
+@@ -80,6 +80,20 @@
+ 				       ec, NULL);
+ }
+ 
++/* Registry-only capability. Stock Weston also advertises direct-display,
++ * but does not have the NV15 KMS import path. No GPU sampling is implied. */
++static const struct wl_interface nv15_scanout = {
++	.name = "d3588_nv15_scanout_v1", .version = 1,
++};
++
++static void
++bind_nv15_scanout(struct wl_client *client, void *data,
++		  uint32_t version, uint32_t id)
++{
++	if (!wl_resource_create(client, &nv15_scanout, version, id))
++		wl_client_post_no_memory(client);
++}
++
+ WL_EXPORT int
+ weston_direct_display_setup(struct weston_compositor *ec)
+ {
+@@ -88,5 +102,9 @@
+ 			      ec, bind_direct_display))
+ 		return -1;
+ 
++	if (!wl_global_create(ec->wl_display, &nv15_scanout, 1,
++			      ec, bind_nv15_scanout))
++		return -1;
++
+ 	return 0;
+ }

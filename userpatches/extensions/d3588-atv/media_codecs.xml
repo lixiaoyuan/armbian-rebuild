@@ -3,10 +3,11 @@
         <Setting name="max-video-encoder-input-buffers" value="12" />
     </Settings>
 
+    <Include href="media_codecs_rkmpp.xml" />
     <Include href="media_codecs_google_audio.xml" />
     <Include href="media_codecs_google_telephony.xml" />
     <Include href="media_codecs_google_video.xml" />
-<Decoders><MediaCodec name="c2.ffmpeg.h264.decoder" type="video/avc">
+<Decoders><MediaCodec name="c2.ffmpeg.h264.decoder" type="video/avc" rank="200">
             <Alias name="OMX.ffmpeg.h264.decoder" />
             <Limit name="size" min="2x2" max="4096x4096" />
             <Limit name="alignment" value="2x2" />
@@ -22,7 +23,7 @@
             <Limit name="measured-frame-rate-3840x2160" range="90-120" />
             <Feature name="adaptive-playback" />
         </MediaCodec>
-        <MediaCodec name="c2.ffmpeg.hevc.decoder" type="video/hevc">
+        <MediaCodec name="c2.ffmpeg.hevc.decoder" type="video/hevc" rank="200">
             <Alias name="OMX.ffmpeg.hevc.decoder" />
             <Limit name="size" min="2x2" max="4096x4096" />
             <Limit name="alignment" value="2x2" />

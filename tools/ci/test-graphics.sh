@@ -72,10 +72,12 @@ post_install_kernel_debs__d3588_graphics
 [[ $(<"$src/display.sh") == "$(<"$SDCARD/usr/local/lib/d3588-graphics/display.sh")" ]]
 sh -n "$SDCARD/usr/local/bin/d3588-weston"
 sh -n "$SDCARD/usr/local/lib/d3588-graphics/display.sh"
+bash -n "$src/install-weston-nv15.sh"
 EXTENSION_DIR=userpatches/extensions/d3588-atv
 . "$EXTENSION_DIR/d3588-atv.sh"
 post_install_kernel_debs__zz_d3588_atv
 [[ $(<"$EXTENSION_DIR/hdmi-sink.awk") == "$(<"$SDCARD/usr/local/lib/d3588-atv/hdmi-sink.awk")" ]]
+[[ -s $SDCARD/usr/local/lib/d3588-atv/vendor-nv15-overlay.tgz ]]
 bash -n "$SDCARD/usr/local/bin/atv"
 printf 'D3588 graphics staging OK\n'
 
@@ -106,6 +108,11 @@ configure_gpu "$work" renderD128
 : > "$work/waydroid_base.prop"
 waydroid() { :; }
 if configure_gpu "$work" renderD128; then exit 1; fi
+
+: > "$work/lxc/waydroid/config"
+configure_mpp "$work"
+configure_mpp "$work"
+[[ $(grep -c '/dev/mpp_service' "$work/lxc/waydroid/config") == 1 ]]
 
 # Simulate seconds without sleeping, including a slow successful first boot.
 SECONDS=0

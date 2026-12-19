@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
 import zipfile
 
@@ -17,6 +18,7 @@ WORK = Path('/var/lib/waydroid')
 ROOT = Path('/etc/waydroid-extra')
 IMAGES = ROOT / 'images'
 CODECS = WORK / 'overlay/vendor/etc/media_codecs.xml'
+OVERLAY_BUNDLE = HERE / 'vendor-nv15-overlay.tgz'
 MARK = ROOT / '.d3588-pending'
 
 
@@ -60,6 +62,33 @@ def unpack(source, target=None):
             print(f'{name}: SHA-256, size and CRC OK')
 
 
+def install_vendor_overlay(bundle, overlay_root):
+    """Safely unpack pinned RKMPP + 32/64-bit minigbm + HWC NV15 overlay."""
+    if not bundle.is_file():
+        return
+    with tarfile.open(bundle, 'r:gz') as archive:
+        members = archive.getmembers()
+        require(members, f'Empty overlay bundle: {bundle}')
+        for member in members:
+            rel = Path(member.name)
+            require(
+                member.isreg()
+                and not rel.is_absolute()
+                and '..' not in rel.parts
+                and rel.parts[:1] == ('vendor',),
+                f'Unexpected overlay member: {member.name}',
+            )
+            dest = overlay_root / rel
+            data = archive.extractfile(member).read()
+            if dest.exists():
+                require(dest.read_bytes() == data, f'Existing overlay differs: {dest}')
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open('xb') as out:
+                out.write(data)
+            dest.chmod(0o755 if (member.mode & 0o111) else 0o644)
+
+
 def initialize():
     # --resume 只接续已放好两份镜像的导入，初始化完成前保留标记。
     require(MARK.is_file(), 'Not a pending D3588 import')
@@ -76,6 +105,7 @@ def initialize():
         with CODECS.open('xb') as out:
             out.write((HERE / CODECS.name).read_bytes())
         CODECS.chmod(0o644)
+    install_vendor_overlay(OVERLAY_BUNDLE, WORK / 'overlay')
     MARK.unlink()
     print('Ready. Connect HDMI and run sudo atv start. Autostart stays off.')
 

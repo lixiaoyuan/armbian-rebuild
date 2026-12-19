@@ -26,5 +26,51 @@ trap 'rm -f -- "$tmp"' EXIT
 sed -e "s/@ACTIVE@/$connector/" -e "s/@INACTIVE@/$other/" \
     /etc/xdg/weston/waydroid.ini > "$tmp"
 mv -fT "$tmp" "$config"
-exec /usr/bin/weston --config="$config" --drm-device="$card" \
+prefix=/opt/weston-nv15
+lib=$prefix/lib/aarch64-linux-gnu
+libpath=$lib:$lib/weston:$lib/libweston-14
+weston=$prefix/bin/weston
+modetest=$prefix/bin/modetest
+device=/dev/dri/$card
+
+# Keep the private library path out of the system Weston fallback.
+check_weston() {
+    [ -x "$weston" ] || { echo "Missing executable: $weston" >&2; return 1; }
+    for file in "$weston" "$lib/libweston-14.so.0" "$lib/libweston-14/drm-backend.so" \
+                "$lib/libweston-14/gl-renderer.so" "$lib/weston/kiosk-shell.so"; do
+        [ -r "$file" ] || { echo "Missing Weston dependency: $file" >&2; return 1; }
+        if ! deps=$(LC_ALL=C LD_LIBRARY_PATH="$libpath" ldd "$file" 2>&1) ||
+           printf '%s\n' "$deps" | grep -q 'not found'; then
+            printf 'Cannot load %s: %s\n' "$file" "$deps" >&2
+            return 1
+        fi
+    done
+    LD_LIBRARY_PATH="$libpath" "$weston" --version >&2
+}
+
+request_10bit() {
+    if [ ! -x "$modetest" ]; then
+        echo "Missing $modetest, leaving HDMI color depth unchanged" >&2
+    elif ! connectors=$("$modetest" -M rockchip -D "$device" -c); then
+        echo "Cannot query connectors on $device" >&2
+    elif ! conn_id=$(printf '%s\n' "$connectors" | awk -v name="$connector" '
+        $1 ~ /^[0-9]+$/ && $1 > 0 && $3 == "connected" && $4 == name { id = $1; count++ }
+        END { if (count != 1) exit 1; print id }'); then
+        echo "No unique connected $connector on $device" >&2
+    elif ! "$modetest" -M rockchip -D "$device" -w "$conn_id:color_depth:10"; then
+        echo "Cannot set color_depth=10 on $device $connector (id $conn_id)" >&2
+    else
+        echo "Requested color_depth=10 on $device $connector (id $conn_id), verify link bpc after modeset" >&2
+    fi
+}
+
+if check_weston; then
+    export LD_LIBRARY_PATH="$libpath"
+    export WESTON_MODULE_MAP="drm-backend.so=$lib/libweston-14/drm-backend.so;gl-renderer.so=$lib/libweston-14/gl-renderer.so;kiosk-shell.so=$lib/weston/kiosk-shell.so"
+    request_10bit
+else
+    echo 'NV15 Weston unavailable, falling back to system Weston' >&2
+    weston=/usr/bin/weston
+fi
+exec "$weston" --config="$config" --drm-device="$card" \
     --renderer=gl --socket=wayland-0 "$@"

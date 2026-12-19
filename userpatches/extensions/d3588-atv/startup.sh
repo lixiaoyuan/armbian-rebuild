@@ -18,6 +18,20 @@ configure_gpu() {
   gpu_configured "$work" "$node"
 }
 
+mpp_configured() {
+  local cfg=$1/lxc/waydroid/config
+  grep -Fqx 'lxc.mount.entry = /dev/mpp_service dev/mpp_service none bind,create=file,optional 0 0' "$cfg" ||
+    grep -Fqx 'lxc.mount.entry = /dev/mpp_service dev/mpp_service none bind,create=file 0 0' "$cfg"
+}
+
+configure_mpp() {
+  local work=$1 cfg=$1/lxc/waydroid/config
+  [[ -f $cfg ]] || return 1
+  mpp_configured "$work" && return 0
+  printf '%s\n' 'lxc.mount.entry = /dev/mpp_service dev/mpp_service none bind,create=file,optional 0 0' >> "$cfg"
+  mpp_configured "$work"
+}
+
 wait_for_android() {
   local deadline=$((SECONDS + 300)) query_timeout
   while (( (query_timeout = deadline - SECONDS) > 0 )); do

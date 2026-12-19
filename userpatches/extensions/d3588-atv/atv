@@ -74,13 +74,17 @@ up() {
     echo "Failed to configure Waydroid for Panthor on $render" >&2
     return 1
   }
+  configure_mpp /var/lib/waydroid || {
+    echo 'Failed to configure Waydroid MPP device mount' >&2
+    return 1
+  }
   port=$(( ${connector##*-} - 1 ))
   echo "Selected $card $connector $render, looking for HDMI$port audio"
 
   # 保存虚拟终端、IP 转发和设备权限。快照完整后才写入 owned，允许停止钩子清理。
   fgconsole >"$r/vt"
   cat /proc/sys/net/ipv4/ip_forward >"$r/forward"
-  for f in /dev/dri/renderD* /dev/video* /dev/fb* /dev/dma_heap/* /dev/{,anbox-}{binder,hwbinder,vndbinder}; do
+  for f in /dev/dri/renderD* /dev/mpp_service /dev/video* /dev/fb* /dev/dma_heap/* /dev/{,anbox-}{binder,hwbinder,vndbinder}; do
     if [[ -c $f ]]; then
       stat -Lc '%a %t:%T %n' "$f"
     fi
