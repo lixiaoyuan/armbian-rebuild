@@ -23,7 +23,8 @@ for driver in MALI_MIDGARD MALI_VALHALL MALI_BIFROST MALI400; do
     [[ " ${opts_n[*]} " == *" ${driver} "* ]]
 done
 [[ " ${opts_m[*]} " == *' DRM_PANTHOR '* ]]
-[[ ${opts_val[ANDROID_BINDER_DEVICES]} == '"binder,hwbinder,vndbinder,anbox-binder,anbox-hwbinder,anbox-vndbinder"' ]]
+# Armbian's --set-val command strips string quotes. Keep the vendor config intact.
+[[ ! -v 'opts_val[ANDROID_BINDER_DEVICES]' ]] || exit_with_error 'Binder string must not use --set-val'
 BRANCH=current reason=vendor reject custom_kernel_config__d3588
 KERNEL_MAJOR_MINOR=6.12 reason=vendor reject custom_kernel_config__d3588
 
@@ -38,7 +39,7 @@ fw=$MOUNT/lib/firmware/arm/mali/arch10.8/mali_csffw.bin
 mkdir -p "$MOUNT/boot" "$modules" "${fw%/*}" "$MOUNT/var/lib/dpkg" "$MOUNT/usr/lib"
 printf 'CONFIG_%s=y\n' ANDROID_BINDER_IPC ANDROID_BINDERFS NAMESPACES USER_NS PID_NS IPC_NS UTS_NS NET_NS CGROUPS MEMFD_CREATE ROCKCHIP_MPP_SERVICE ROCKCHIP_MPP_RKVDEC2 ROCKCHIP_MULTI_RGA DMABUF_HEAPS_SYSTEM DMABUF_HEAPS_CMA RTC_DRV_HYM8563 > "$config"
 printf 'CONFIG_%s=m\n' DRM_PANTHOR BRIDGE VETH OVERLAY_FS >> "$config"
-printf 'CONFIG_ANDROID_BINDER_DEVICES=%s\n' "${opts_val[ANDROID_BINDER_DEVICES]}" >> "$config"
+printf '%s\n' 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder,anbox-binder,anbox-hwbinder,anbox-vndbinder"' >> "$config"
 printf display > "$modules/mali-dp.ko.xz"
 printf module > "$modules/panthor.ko.zst"
 post_kernel_deb_callback__d3588
@@ -54,6 +55,9 @@ for driver in MALI_MIDGARD MALI_VALHALL MALI_BIFROST MALI400; do
     reason=MALI reject post_kernel_deb_callback__d3588
     cp valid "$config"
 done
+# olddefconfig falls back to these three names on malformed input.
+sed 's/^CONFIG_ANDROID_BINDER_DEVICES=.*/CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"/' valid > "$config"
+reason=ANDROID_BINDER_DEVICES reject post_kernel_deb_callback__d3588
 for required in DRM_PANTHOR ANDROID_BINDERFS ANDROID_BINDER_DEVICES MEMFD_CREATE VETH ROCKCHIP_MPP_SERVICE; do
     sed "/^CONFIG_$required=/d" valid > "$config"
     reason=$required reject post_kernel_deb_callback__d3588

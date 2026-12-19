@@ -5,7 +5,8 @@ function custom_kernel_config__d3588() {
 	opts_n+=(MALI_MIDGARD MALI_VALHALL MALI_BIFROST MALI400)
 	opts_m+=(DRM_PANTHOR)
 	opts_y+=(ANDROID_BINDER_IPC ANDROID_BINDERFS NAMESPACES USER_NS PID_NS IPC_NS UTS_NS NET_NS CGROUPS MEMFD_CREATE)
-	opts_val[ANDROID_BINDER_DEVICES]='"binder,hwbinder,vndbinder,anbox-binder,anbox-hwbinder,anbox-vndbinder"'
+	# Inherit the quoted six-device string from linux-rk35xx-vendor.config.
+	# Armbian runs opts_val through a shell, stripping the quotes needed by Kconfig.
 }
 
 function d3588_validate_kernel() {
