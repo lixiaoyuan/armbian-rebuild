@@ -9,9 +9,11 @@
 
 ## 迁移与后续计划
 
-**当前阶段为 P3，下一步是 P3.1 上板验收。** Server 和 ATV 已从主线 6.18.67 切换到 Rockchip BSP 6.1.x。本地 ATV 6.1.172 镜像已核对 [SHA-256](CHANGELOG.md)，Server 打包结果待记录。两版的 BSP 真机表现仍待验证。
+**蓝牙遥控器（2026-12-19）。** Server 和 ATV 构建已加入 AIC8800 SDIO U03 蓝牙补丁 `8eba65e` 和 CMCC 确认键规则。现有 eMMC 实测能回连并打开电视应用。新镜像仍需独立验收。见[配对、固件校验、按键与回滚](docs/BLUETOOTH.md)。
 
-先用独立 SD 卡验证引导、救援和基础硬件，再测图形、Linux MPP/RGA 和 Waydroid。Android 硬解留到 P4 单独验证。详见 **[项目路线图与阶段进度](ROADMAP.md)**。
+**P3.1 进行中。** [12 月 18 日板端复查](docs/HARDWARE.md#2026-12-18-实机初检)已验证蓝牙扫描、Wayland EGL、PanVK 绘制和 Android 16 的 G610 渲染。Linux 在 eMMC 临时测试中通过了 H.264 硬解和 RGA 缩放，Android 播放器硬解仍待验证。Server 和 ATV 的共用安装脚本已补齐 `bluez`、`rfkill`。两版都需重建并记录摘要，[旧镜像摘要](CHANGELOG.md)仅适用于原构建。
+
+先用独立 SD 卡验证引导、救援和基础硬件，再测图形、Linux MPP/RGA 和 Waydroid。[P4 Android 硬解实验](docs/P4-ANDROID-MPP.md)已开始，原版 MediaCodec 默认仍用 FFmpeg 软解 H.264。详见 **[项目路线图与阶段进度](ROADMAP.md)**。
 
 ### 从旧镜像切换
 
