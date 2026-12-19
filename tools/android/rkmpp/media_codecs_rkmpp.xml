@@ -5,7 +5,7 @@
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
             <Limit name="blocks-per-second" range="1-979200" />
-            <Limit name="bitrate" range="1-120000000" />
+            <Limit name="bitrate" range="1-160000000" />
             <Limit name="frame-rate" range="1-60" />
             <Limit name="performance-point-3840x2160" value="60" />
             <Feature name="adaptive-playback" />
@@ -15,7 +15,7 @@
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
             <Limit name="blocks-per-second" range="1-979200" />
-            <Limit name="bitrate" range="1-120000000" />
+            <Limit name="bitrate" range="1-160000000" />
             <Limit name="frame-rate" range="1-60" />
             <Limit name="performance-point-3840x2160" value="60" />
             <Feature name="adaptive-playback" />

@@ -37,6 +37,11 @@ bool Decoder::flush() {
     return ctx_ && api_->reset(ctx_) == MPP_OK;
 }
 
+bool Decoder::submitRaw(const uint8_t* data, size_t size, int64_t id, bool eos,
+                        const OutputAnyCb& output) {
+    return output && pump(data, size, id, eos, output, false);
+}
+
 static bool deliver(MppFrame frame, const std::function<bool(const Frame&)>& output) {
     MppBuffer buffer = mpp_frame_get_buffer(frame);
     if (!buffer) return mpp_frame_get_eos(frame) != 0;
@@ -49,13 +54,41 @@ static bool deliver(MppFrame frame, const std::function<bool(const Frame&)>& out
             mpp_frame_get_ver_stride(frame), mpp_frame_get_pts(frame)};
     if (!f.data || !f.width || !f.height || ((f.width | f.height) & 1) ||
         f.width > f.stride || f.height > f.rows ||
-        f.size / f.stride < size_t(f.rows) + f.height / 2) return false;
+        f.size / f.stride < uint64_t(f.rows) + f.height / 2) return false;
     return output(f);
 }
 
 bool Decoder::submit(const uint8_t* data, size_t size, int64_t id, bool eos,
                      const std::function<bool(const Frame&)>& output) {
-    if (!ctx_ || !output || (size && !data) || (!size && !eos)) return false;
+    return output && pump(data, size, id, eos,
+            [&](MppFrame frame) { return deliver(frame, output); }, false);
+}
+
+bool Decoder::submitNv15(const uint8_t* data, size_t size, int64_t id, bool eos,
+                         const std::function<bool(const Nv15Frame&)>& output) {
+    return output && pump(data, size, id, eos, [&](MppFrame frame) {
+        MppBuffer buffer = mpp_frame_get_buffer(frame);
+        if (!buffer) return mpp_frame_get_eos(frame) != 0;
+        // Reject AFBC, tiled and alternate byte orders, even with the same base format.
+        if (mpp_frame_get_fmt(frame) != MPP_FMT_YUV420SP_10BIT ||
+            mpp_frame_get_errinfo(frame) || mpp_frame_get_discard(frame) ||
+            mpp_frame_get_offset_x(frame) || mpp_frame_get_offset_y(frame)) return false;
+        const uint32_t w = mpp_frame_get_width(frame), h = mpp_frame_get_height(frame);
+        const uint32_t pitch = mpp_frame_get_hor_stride(frame), rows = mpp_frame_get_ver_stride(frame);
+        const uint64_t uv = uint64_t(pitch) * rows;
+        const int fd = mpp_buffer_get_fd(buffer);
+        if (fd < 0 || !w || !h || w % 4 || h % 2 || rows < h ||
+            uint64_t(w / 4) * 5 > pitch || uv > UINT32_MAX ||
+            uv + uint64_t(pitch) * (h / 2) > mpp_buffer_get_size(buffer)) return false;
+        if (mpp_buffer_inc_ref(buffer) != MPP_OK) return false;
+        std::shared_ptr<void> owner(buffer, [](MppBuffer b) { mpp_buffer_put(b); });
+        return output({owner, fd, w, h, pitch, uint32_t(uv), mpp_frame_get_pts(frame)});
+    }, true);
+}
+
+bool Decoder::pump(const uint8_t* data, size_t size, int64_t id, bool eos,
+                   const std::function<bool(MppFrame)>& deliverFrame, bool native) {
+    if (!ctx_ || (size && !data) || (!size && !eos)) return false;
     // MPP copies non-DMA packet bytes on successful enqueue, including CSD.
     MppPacket packet = nullptr;
     if (mpp_packet_init(&packet, const_cast<uint8_t*>(data), size) != MPP_OK) return false;
@@ -88,11 +121,19 @@ bool Decoder::submit(const uint8_t* data, size_t size, int64_t id, bool eos,
         const bool change = mpp_frame_get_info_change(frame);
         const bool last = !change && mpp_frame_get_eos(frame);
         // Internal allocation keeps MPP responsible for replacing the pool.
-        const bool accepted = change
-                ? api_->control(ctx_, MPP_DEC_SET_INFO_CHANGE_READY, nullptr) == MPP_OK
-                : deliver(frame, output);
-        // Pinned MPP begins CPU read access inside decode_get_frame().
-        if (auto buffer = mpp_frame_get_buffer(frame)) mpp_buffer_sync_ro_end(buffer);
+        // Pinned MPP starts CPU read access in decode_get_frame(). End it before
+        // device handoff, or after the synchronous CPU callback for either format.
+        MppBuffer buffer = mpp_frame_get_buffer(frame);
+        const bool ready = !native || !buffer || mpp_buffer_sync_ro_end(buffer) == MPP_OK;
+        bool accepted = false;
+        if (ready) {
+            if (change) {
+                accepted = api_->control(ctx_, MPP_DEC_SET_INFO_CHANGE_READY, nullptr) == MPP_OK;
+            } else {
+                accepted = deliverFrame(frame);
+            }
+        }
+        if (!native && buffer && mpp_buffer_sync_ro_end(buffer) != MPP_OK) accepted = false;
         mpp_frame_deinit(&frame);
         if (!accepted) break;
         if (last) {

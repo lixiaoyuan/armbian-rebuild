@@ -1,17 +1,28 @@
 #include <SimpleC2Component.h>
 #include <SimpleC2Interface.h>
+#include <C2AllocatorGralloc.h>
 #include <C2ComponentFactory.h>
 #include <C2PlatformSupport.h>
 #include <android/log.h>
+#include <cutils/native_handle.h>
+#include <cerrno>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <chrono>
 #include <cstring>
 #include "Copy.h"
 #include "Decoder.h"
+#include "Nv15Copy.h"
 
 namespace {
 using namespace android;
 
 constexpr uint32_t kFlexible420 = 0x23;  // HAL_PIXEL_FORMAT_YCbCr_420_888
+using rk::kRkNv15;
+using PixelFormat = C2StreamPixelFormatInfo::output;
 constexpr uint32_t kMinSize = 16;
 constexpr uint32_t kMaxWidth = 4096;
 constexpr uint32_t kMaxHeight = 2304;
@@ -43,12 +54,15 @@ const CodecDesc* findCodec(const char* name) {
 class Params final : public SimpleInterface<void>::BaseParams {
     std::shared_ptr<Size> size;
     std::shared_ptr<C2StreamProfileLevelInfo::input> profileLevel;
-    std::shared_ptr<C2StreamPixelFormatInfo::output> format;
+    std::shared_ptr<PixelFormat> format;
     std::shared_ptr<C2StreamMaxBufferSizeInfo::input> maxInput;
     static C2R validate(bool, C2P<Size>& p) {
         auto r = p.F(p.v.width).validatePossible(p.v.width);
         r.plus(p.F(p.v.height).validatePossible(p.v.height));
         return r;
+    }
+    static C2R validateFormat(bool, C2P<PixelFormat>& p) {
+        return p.F(p.v.value).validatePossible(p.v.value);
     }
     static C2R validateProfileLevel(bool, C2P<C2StreamProfileLevelInfo::input>& p) {
         (void)p;
@@ -61,7 +75,8 @@ public:
         noPrivateBuffers(); noInputReferences(); noOutputReferences();
         noInputLatency(); noTimeStretch();
         addParameter(DefineParam(mActualOutputDelay, C2_PARAMKEY_OUTPUT_DELAY)
-            .withConstValue(new C2PortActualDelayTuning::output(20)).build());
+            .withConstValue(new C2PortActualDelayTuning::output(
+                    desc.codec == rk::Codec::Hevc ? 28 : 20)).build());
         addParameter(DefineParam(mAttrib, C2_PARAMKEY_COMPONENT_ATTRIBUTES)
             .withConstValue(new C2ComponentAttributesSetting(C2Component::ATTRIB_IS_TEMPORAL)).build());
         addParameter(DefineParam(size, C2_PARAMKEY_PICTURE_SIZE)
@@ -102,6 +117,7 @@ public:
                     C2F(profileLevel, profile).oneOf({
                         C2Config::PROFILE_HEVC_MAIN,
                         C2Config::PROFILE_HEVC_MAIN_STILL,
+                        C2Config::PROFILE_HEVC_MAIN_10,
                     }),
                     C2F(profileLevel, level).oneOf({
                         C2Config::LEVEL_HEVC_MAIN_1, C2Config::LEVEL_HEVC_MAIN_2,
@@ -142,8 +158,15 @@ public:
                 })
                 .withSetter(validateProfileLevel).build());
         }
-        addParameter(DefineParam(format, C2_PARAMKEY_PIXEL_FORMAT)
-            .withConstValue(new C2StreamPixelFormatInfo::output(0u, kFlexible420)).build());
+        if (desc.codec == rk::Codec::Hevc || desc.codec == rk::Codec::Av1) {
+            addParameter(DefineParam(format, C2_PARAMKEY_PIXEL_FORMAT)
+                .withDefault(new PixelFormat(0u, kFlexible420))
+                .withFields({C2F(format, value).oneOf({kFlexible420, kRkNv15})})
+                .withSetter(validateFormat).build());
+        } else {
+            addParameter(DefineParam(format, C2_PARAMKEY_PIXEL_FORMAT)
+                .withConstValue(new PixelFormat(0u, kFlexible420)).build());
+        }
         addParameter(DefineParam(maxInput, C2_PARAMKEY_INPUT_MAX_BUFFER_SIZE)
             .withConstValue(new C2StreamMaxBufferSizeInfo::input(0u, kMaxInputBytes)).build());
     }
@@ -179,23 +202,68 @@ bool copyFrame(const rk::Frame& f, C2GraphicView& view, bool logLayout) {
     return ok;
 }
 
+static bool syncWrite(int fd, uint64_t phase) {
+    dma_buf_sync request{DMA_BUF_SYNC_WRITE | phase};
+    int result;
+    do {
+        result = ioctl(fd, DMA_BUF_IOCTL_SYNC, &request);
+    } while (result < 0 && (errno == EINTR || errno == EAGAIN));
+    return result == 0;
+}
+
+static bool writeNv15(MppBuffer buffer, uint32_t stride, uint32_t rows,
+                      const C2GraphicBlock& block, uint32_t w, uint32_t h) {
+    // Unwrap copies the handle, borrowing the block's fds. Never close them.
+    std::unique_ptr<native_handle_t, decltype(&native_handle_delete)> nh(
+            UnwrapNativeCodec2GrallocHandle(block.handle()), native_handle_delete);
+    constexpr int words = sizeof(rk::Nv15Handle) / sizeof(int);
+    if (!nh || nh->version != int(sizeof(native_handle_t)) ||
+        (nh->numFds != 2 && nh->numFds != 3) || nh->numInts != words - nh->numFds)
+        return false;
+    rk::Nv15Handle handle;
+    std::memcpy(&handle, nh->data, sizeof(handle));
+    const int fd = handle.fds[0];
+    struct stat y{}, uv{};
+    if (fstat(fd, &y) || fstat(handle.fds[1], &uv) || y.st_dev != uv.st_dev ||
+        y.st_ino != uv.st_ino) return false;
+    const off_t backing = lseek(fd, 0, SEEK_END);
+    if (backing < 0 || lseek(fd, 0, SEEK_SET) != 0 ||
+        !handle.valid(nh->numFds, (w + 3u) & ~3u, h, uint64_t(backing))) return false;
+    const size_t length = size_t(handle.total - handle.reserved);
+    const rk::Nv15Layout layout{handle.offsets[0], handle.strides[0], handle.sizes[0],
+                                handle.offsets[1], handle.strides[1], handle.sizes[1]};
+    void* dst = mmap(nullptr, length, PROT_WRITE, MAP_SHARED, fd, 0);
+    if (dst == MAP_FAILED) return false;
+    bool ok = syncWrite(fd, DMA_BUF_SYNC_START);
+    if (ok) {
+        ok = rk::copyNv15(static_cast<const uint8_t*>(mpp_buffer_get_ptr(buffer)),
+                          mpp_buffer_get_size(buffer), stride, rows, static_cast<uint8_t*>(dst),
+                          length, layout, w, h);
+        if (!syncWrite(fd, DMA_BUF_SYNC_END)) ok = false;
+    }
+    return munmap(dst, length) == 0 && ok;
+}
+
 class VideoDec final : public SimpleC2Component {
     CodecDesc desc_;
     std::unique_ptr<rk::Decoder> decoder;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, pixelFormat = 0;
     bool ended = false;
+
     c2_status_t onInit() override {
         decoder = std::make_unique<rk::Decoder>();
         return decoder->open(desc_.codec) ? C2_OK : C2_NO_INIT;
     }
     c2_status_t onFlush_sm() override {
-        width = height = 0;
+        width = height = pixelFormat = 0;
         ended = false;
         return !decoder || decoder->flush() ? C2_OK : C2_CORRUPTED;
     }
     c2_status_t onStop() override { return onFlush_sm(); }
     void onReset() override { onStop(); }
-    void onRelease() override { decoder.reset(); }
+    void onRelease() override {
+        decoder.reset();
+    }
     using Work = std::unique_ptr<C2Work>;
     static void complete(const Work& work, bool eos) {
         auto& out = work->worklets.front()->output;
@@ -203,10 +271,65 @@ class VideoDec final : public SimpleC2Component {
         out.flags = eos ? C2FrameData::FLAG_END_OF_STREAM : C2FrameData::flags_t(0);
         work->workletsProcessed = 1;
     }
-    bool emit(const rk::Frame& f, const std::shared_ptr<C2BlockPool>& pool, const Work& current) {
-        if (!pool || f.width < kMinSize || f.width > kMaxWidth ||
-            f.height < kMinSize || f.height > kMaxHeight ||
-            ((f.width | f.height) & 1)) return false;
+    bool deliverBlock(std::shared_ptr<C2GraphicBlock> block, uint32_t w, uint32_t h,
+                      uint32_t format, int64_t id, const Work& current) {
+        bool changed = w != width || h != height || format != pixelFormat;
+        // A client can reconfigure the interface between two identical frames.
+        const bool mutableFormat = desc_.codec == rk::Codec::Hevc || desc_.codec == rk::Codec::Av1;
+        if (!changed && mutableFormat) {
+            PixelFormat configured(0u, kFlexible420);
+            if (intf()->query_vb({&configured}, {}, C2_MAY_BLOCK, nullptr) != C2_OK) return false;
+            changed = configured.value != format;
+        }
+        PixelFormat outputFormat(0u, format);
+        Size size(0u, w, h);
+        if (changed) {
+            std::vector<std::unique_ptr<C2SettingResult>> errors;
+            std::vector<C2Param*> updates{&size};
+            if (mutableFormat) updates.push_back(&outputFormat);
+            if (intf()->config_vb(updates, C2_MAY_BLOCK, &errors) != C2_OK ||
+                !errors.empty() || outputFormat.value != format) return false;
+            width = w; height = h; pixelFormat = format;
+        }
+        auto fill = [&](const Work& work) {
+            auto& out = work->worklets.front()->output;
+            if (changed) {
+                out.configUpdate.push_back(C2Param::Copy(size));
+                out.configUpdate.push_back(C2Param::Copy(outputFormat));
+            }
+            out.buffers.push_back(createGraphicBuffer(block, C2Rect(w, h)));
+            complete(work, false);
+        };
+        if (current && current->input.ordinal.frameIndex.peeku() == uint64_t(id)) fill(current);
+        else finish(id, fill);
+        return true;
+    }
+    bool emitRaw(MppFrame frame, const std::shared_ptr<C2BlockPool>& pool, const Work& current) {
+        MppBuffer buffer = mpp_frame_get_buffer(frame);
+        if (!buffer) return mpp_frame_get_eos(frame) != 0;
+        if (mpp_frame_get_errinfo(frame) || mpp_frame_get_discard(frame)) return false;
+        const MppFrameFormat fmt = mpp_frame_get_fmt(frame);
+        const uint32_t w = mpp_frame_get_width(frame), h = mpp_frame_get_height(frame);
+        const int64_t id = mpp_frame_get_pts(frame);
+        if (!pool || w < kMinSize || w > kMaxWidth || h < kMinSize || h > kMaxHeight ||
+            ((w | h) & 1) || mpp_frame_get_offset_x(frame) || mpp_frame_get_offset_y(frame))
+            return false;
+        if (fmt == MPP_FMT_YUV420SP_10BIT) {
+            if (desc_.codec != rk::Codec::Hevc && desc_.codec != rk::Codec::Av1) return false;
+            std::shared_ptr<C2GraphicBlock> block;
+            C2MemoryUsage usage = {C2MemoryUsage::CPU_READ, C2MemoryUsage::CPU_WRITE};
+            // Allocate complete four-sample groups and crop to the visible picture.
+            if (pool->fetchGraphicBlock((w + 3u) & ~3u, h, kRkNv15, usage, &block) != C2_OK ||
+                !block || !writeNv15(buffer, mpp_frame_get_hor_stride(frame),
+                                     mpp_frame_get_ver_stride(frame), *block, w, h)) return false;
+            return deliverBlock(std::move(block), w, h, kRkNv15, id, current);
+        }
+        if (fmt != MPP_FMT_YUV420SP) return false;
+        rk::Frame f{static_cast<const uint8_t*>(mpp_buffer_get_ptr(buffer)),
+                    mpp_buffer_get_size(buffer), w, h,
+                    mpp_frame_get_hor_stride(frame), mpp_frame_get_ver_stride(frame), id};
+        if (!f.data || f.width > f.stride || f.height > f.rows ||
+            f.size / f.stride < uint64_t(f.rows) + f.height / 2) return false;
         std::shared_ptr<C2GraphicBlock> block;
         C2MemoryUsage usage = {C2MemoryUsage::CPU_READ, C2MemoryUsage::CPU_WRITE};
         if (pool->fetchGraphicBlock(f.width, f.height, kFlexible420, usage, &block) != C2_OK) return false;
@@ -215,21 +338,7 @@ class VideoDec final : public SimpleC2Component {
             C2GraphicView view = block->map().get();
             if (view.error() || !copyFrame(f, view, changed)) return false;
         }
-        Size size(0u, f.width, f.height);
-        if (changed) {
-            std::vector<std::unique_ptr<C2SettingResult>> errors;
-            if (intf()->config_vb({&size}, C2_MAY_BLOCK, &errors) != C2_OK || !errors.empty()) return false;
-            width = f.width; height = f.height;
-        }
-        auto fill = [&](const Work& w) {
-            auto& out = w->worklets.front()->output;
-            if (changed) out.configUpdate.push_back(C2Param::Copy(size));
-            out.buffers.push_back(createGraphicBuffer(block, C2Rect(f.width, f.height)));
-            complete(w, false);
-        };
-        if (current && current->input.ordinal.frameIndex.peeku() == uint64_t(f.id)) fill(current);
-        else finish(f.id, fill);
-        return true;
+        return deliverBlock(std::move(block), f.width, f.height, kFlexible420, f.id, current);
     }
     void process(const Work& w, const std::shared_ptr<C2BlockPool>& pool) override {
         w->result = C2_OK;
@@ -240,8 +349,8 @@ class VideoDec final : public SimpleC2Component {
         const auto& buffers = w->input.buffers;
         auto send = [&](const uint8_t* data, size_t n) {
             int64_t id = csd ? int64_t(-1) : int64_t(w->input.ordinal.frameIndex.peeku());
-            return decoder->submit(data, n, id, eos,
-                [&](const rk::Frame& f) { return emit(f, pool, w); });
+            return decoder->submitRaw(data, n, id, eos,
+                [&](MppFrame frame) { return emitRaw(frame, pool, w); });
         };
         if (ended || !decoder) w->result = C2_BAD_STATE;
         else if (csd && !desc_.sendCsd) {
@@ -263,8 +372,8 @@ class VideoDec final : public SimpleC2Component {
         if (mode == NO_DRAIN) return C2_OK;
         if (mode == DRAIN_CHAIN) return C2_OMITTED;
         if (!decoder || ended) return C2_BAD_STATE;
-        if (!decoder->submit(nullptr, 0, -1, true,
-                [&](const rk::Frame& f) { return emit(f, pool, nullptr); })) return C2_CORRUPTED;
+        if (!decoder->submitRaw(nullptr, 0, -1, true,
+                [&](MppFrame frame) { return emitRaw(frame, pool, nullptr); })) return C2_CORRUPTED;
         if (mode == DRAIN_COMPONENT_WITH_EOS) { ended = true; return C2_OK; }
         return onFlush_sm();
     }
