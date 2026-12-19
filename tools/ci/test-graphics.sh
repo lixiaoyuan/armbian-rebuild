@@ -66,13 +66,49 @@ touch "$SDCARD/etc/debian_version"
 display_alert() { :; }
 exit_with_error() { echo "$*" >&2; exit 1; }
 chroot_sdcard() { [[ $1 == /bin/bash && -s $SDCARD$2 ]]; }
-EXTENSION_DIR=$src
+EXTENSION_DIR=$t/graphics
+mkdir -p "$EXTENSION_DIR"
+cp "$src"/*.sh "$src"/*.ini "$src/d3588-weston" "$EXTENSION_DIR/"
+cp "$src/install-weston-nv15.py" "$EXTENSION_DIR/"
 . "$src/d3588-graphics.sh"
+archive=$EXTENSION_DIR/weston-nv15-arm64.tgz
+reject_weston() {
+    if (post_install_kernel_debs__d3588_graphics) 2>"$t/error"; then
+        echo "Invalid Weston package accepted: $1" >&2
+        exit 1
+    fi
+    grep -qi weston "$t/error"
+    [[ ! -e $SDCARD/opt/weston-nv15 ]]
+}
+reject_weston missing
+prefix=opt/weston-nv15
+lib=$prefix/lib/aarch64-linux-gnu
+mkdir -p "$t/$prefix/bin" "$t/$lib"/{libweston-14,weston}
+for exe in weston modetest; do install -m755 "$src/d3588-weston" "$t/$prefix/bin/$exe"; done
+for so in libweston-14.so.0 libweston-14/{drm-backend,gl-renderer}.so weston/kiosk-shell.so; do
+    echo fixture > "$t/$lib/$so"
+done
+pack_weston() {
+    tar -C "$t" -czf - "$@" > "$archive"
+    local digest
+    digest=$(sha256sum < "$archive")
+    printf '%s  %s\n' "${digest%% *}" "${archive##*/}" > "$archive.sha256"
+}
+pack_weston "$prefix/bin"
+reject_weston incomplete
+pack_weston "$prefix" sinks
+reject_weston unexpected-path
+[[ ! -e $SDCARD/sinks ]]
+pack_weston "$prefix"
+printf 'bad' >> "$archive"
+reject_weston checksum
+pack_weston "$prefix"
 post_install_kernel_debs__d3588_graphics
+[[ -x $SDCARD/$prefix/bin/weston && -s $SDCARD/$lib/weston/kiosk-shell.so ]]
 [[ $(<"$src/display.sh") == "$(<"$SDCARD/usr/local/lib/d3588-graphics/display.sh")" ]]
 sh -n "$SDCARD/usr/local/bin/d3588-weston"
 sh -n "$SDCARD/usr/local/lib/d3588-graphics/display.sh"
-bash -n "$src/install-weston-nv15.sh"
+bash -n packages/weston-nv15/build.sh
 EXTENSION_DIR=userpatches/extensions/d3588-atv
 . "$EXTENSION_DIR/d3588-atv.sh"
 post_install_kernel_debs__zz_d3588_atv

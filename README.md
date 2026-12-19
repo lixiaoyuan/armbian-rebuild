@@ -23,6 +23,8 @@
 
 ## 构建镜像
 
+Server 和 ATV 都需要[预编译 Weston 运行包](packages/README.md)。如果图形扩展里还没有运行包及校验文件，请先在 Linux 构建机执行 `make -C packages release-linux`，将两份文件一起提交。之后构建镜像直接复用。
+
 ### Linux 本地构建
 
 在 Linux x86_64 主机上，用有 sudo 权限的普通用户进入仓库根目录。以下两条构建命令任选一条，省略参数时默认构建 `server`。不要用 sudo 运行整个脚本。

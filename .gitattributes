@@ -19,3 +19,6 @@
 SHA256SUMS text eol=lf
 **/d3588-weston text eol=lf
 **/atv text eol=lf
+Makefile text eol=lf
+*.mk text eol=lf
+*.tgz binary

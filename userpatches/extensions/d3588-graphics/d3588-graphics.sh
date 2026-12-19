@@ -5,19 +5,13 @@ function post_install_kernel_debs__d3588_graphics() {
 	local root="${SDCARD:?}" src="${EXTENSION_DIR:?}" installer=/usr/local/libexec/d3588-install-graphics
 	[[ -n ${root//\//} && -f ${root}/etc/debian_version ]] || exit_with_error "Invalid graphics target rootfs" "${root}"
 
+	display_alert "Installing offline Weston NV15 runtime" "${RELEASE}" "info"
+	"${PYTHON:-python3}" -I "${src}/install-weston-nv15.py" "${root}" || exit_with_error "Missing or invalid weston-nv15-arm64.tgz or .sha256 in ${src}. Run make -C packages release-linux"
+
 	display_alert "Installing D-3588 Mesa Backports and Weston kiosk" "${RELEASE}" "info"
 	install -Dm0644 "${src}/install-graphics.sh" "${root}${installer}" || exit_with_error "Cannot stage graphics installer"
 	chroot_sdcard /bin/bash "${installer}" || exit_with_error "D-3588 graphics installation failed"
 	rm -f -- "${root}${installer}"
-
-	# 编译安装带线性 NV15 直通与 d3588_nv15_scanout_v1 能力的补丁版 Weston 到 /opt/weston-nv15。
-	local weston_installer=/usr/local/libexec/d3588-install-weston-nv15
-	local weston_patch=/usr/local/libexec/d3588-weston-14-nv15.patch
-	display_alert "Building D-3588 Weston 14 NV15 scanout runtime" "${RELEASE}" "info"
-	install -Dm0644 "${src}/weston-14-nv15.patch" "${root}${weston_patch}" || exit_with_error "Cannot stage Weston NV15 patch"
-	install -Dm0644 "${src}/install-weston-nv15.sh" "${root}${weston_installer}" || exit_with_error "Cannot stage Weston NV15 installer"
-	chroot_sdcard /bin/bash "${weston_installer}" || exit_with_error "D-3588 Weston NV15 build failed"
-	rm -f -- "${root}${weston_installer}" "${root}${weston_patch}"
 
 	# 只部署配置和启动器，是否启动 Weston 由用户或 ATV 服务决定。
 	install -Dm0644 "${src}/weston-waydroid.ini" "${root}/etc/xdg/weston/waydroid.ini" || exit_with_error "Cannot install Weston config"

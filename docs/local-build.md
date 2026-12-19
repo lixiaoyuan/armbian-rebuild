@@ -1,5 +1,7 @@
 # D3588 本地构建命令
 
+> Server 和 ATV 共用[预编译 Weston](../packages/README.md)。首次构建前确认图形扩展已有 `weston-nv15-arm64.tgz` 和同名 `.sha256`。缺少时先在 Linux 虚拟机执行 `make -C packages release-linux`，或使用独立的 Prebuild Weston NV15 工作流。镜像构建不会下载 Weston 源码。
+
 在 Linux x86_64 主机上，用有 sudo 权限的普通用户进入项目根目录。不要对整个脚本使用 sudo。旧版已接管的机器直接使用下面的命令，不再运行旧目录中的 `resume-atv.sh`。本地入口不上传镜像，也不触发 GitHub Actions。
 
 ```bash

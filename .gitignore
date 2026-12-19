@@ -23,3 +23,9 @@ __pycache__/
 
 # Local boot-file backups
 D3588-*-boot-backup.tar.gz
+
+# Independent component builds
+/packages/config.local.mk
+/packages/downloads/
+/packages/build/
+/packages/dist/

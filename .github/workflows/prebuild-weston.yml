@@ -1,0 +1,18 @@
+name: Prebuild Weston NV15
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  weston:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: make -C packages test release-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weston-nv15-arm64
+          path: userpatches/extensions/d3588-graphics/weston-nv15-arm64.tgz*
+          if-no-files-found: error

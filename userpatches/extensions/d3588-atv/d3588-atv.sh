@@ -4,6 +4,7 @@ function post_install_kernel_debs__zz_d3588_atv() {
     [[ ${BOARD} == orangepi5-plus && ${RELEASE} == trixie && ${BUILD_DESKTOP:-no} != yes &&
         -n ${root//\//} && -f ${root}/etc/debian_version ]] || exit_with_error 'Invalid D3588 ATV target'
 
+    (cd "$src" && sha256sum -c vendor-nv15-overlay.tgz.sha256) || exit_with_error 'Invalid ATV overlay'
     for f in startup.sh hdmi-sink.awk manifest.json media_codecs.xml vendor-nv15-overlay.tgz import.py install-atv.sh; do
         install -Dm0644 "$src/$f" "$root$lib/$f" || exit_with_error 'Cannot stage ATV file' "$f"
     done

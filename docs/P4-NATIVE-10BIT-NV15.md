@@ -24,17 +24,17 @@ HEVC Main 10 码流
 
 | 层级 | 仓库文件 | 上游基准 | 关键改动 |
 | --- | --- | --- | --- |
-| Android Codec2 | [Component.cpp](../tools/android/rkmpp/Component.cpp)、[Nv15Copy.h](../tools/android/rkmpp/Nv15Copy.h)、[Decoder.h](../tools/android/rkmpp/Decoder.h)、[Decoder.cpp](../tools/android/rkmpp/Decoder.cpp)、[media_codecs_rkmpp.xml](../tools/android/rkmpp/media_codecs_rkmpp.xml) | 项目内 `rkmpp` | 保留 MPP 内部缓冲池，按源和目标各自的行距及 UV 起点逐行复制可见数据。检查 CROS 元数据、两平面共用的 DMA-BUF 和读写同步。HEVC 输出延迟为 28，其他为 20。AVC 和 HEVC 码率上限为 160 Mbps，VP9 和 AV1 为 120 Mbps。 |
-| Waydroid Gralloc | [minigbm-nv15.patch](../tools/android/minigbm-nv15.patch) | `WayDroid-ATV/android_external_minigbm` (`lineage-23.2`) | 使用 `system-uncached`，按 `pitch=ALIGN(w/4*5,256)`、`Y=pitch*ALIGN(h,16)`、`total=ALIGN(Y+Y/2,4096)` 分配。宽度按 4 个采样补齐，Codec2 保留可见裁剪。额外强制线性布局仅用于 ABGR8888 扫描输出。 |
-| Waydroid HWC | [waydroid-hwc-nv15.patch](../tools/android/waydroid-hwc-nv15.patch) | `waydroid/android_hardware_waydroid` (`ce61fbc895d1`) | 每次提交独立创建 `wl_buffer` 和 `sw_sync` 时间线。显示端按代理保留在途对象，收到对应的 `wl_buffer.release` 后推进围栏。视频与 OSD 子表面随父表面一起提交。 |
-| 宿主 Weston 与启动器 | [weston-14-nv15.patch](../tools/linux/weston-14-nv15.patch)、[d3588-weston](../userpatches/extensions/d3588-graphics/d3588-weston) | Debian 13 Weston 14.0.2 | 使用独立 DRM fd 导入线性 NV15，显式记录 fd 所有权。启动前检查私有 Weston 和模块，失败则使用系统 Weston。按已选 DRM 设备和唯一已接入的 HDMI 连接器请求 10 bpc。 |
+| Android Codec2 | [Component.cpp](../packages/c2-rkmpp/Component.cpp)、[Nv15Copy.h](../packages/c2-rkmpp/Nv15Copy.h)、[Decoder.h](../packages/c2-rkmpp/Decoder.h)、[Decoder.cpp](../packages/c2-rkmpp/Decoder.cpp)、[media_codecs_rkmpp.xml](../packages/c2-rkmpp/media_codecs_rkmpp.xml) | 项目内 `rkmpp` | 保留 MPP 内部缓冲池，按源和目标各自的行距及 UV 起点逐行复制可见数据。检查 CROS 元数据、两平面共用的 DMA-BUF 和读写同步。HEVC 输出延迟为 28，其他为 20。AVC 和 HEVC 码率上限为 160 Mbps，VP9 和 AV1 为 120 Mbps。 |
+| Waydroid Gralloc | [minigbm-nv15.patch](../packages/minigbm/patches/minigbm-nv15.patch) | `WayDroid-ATV/android_external_minigbm` (`lineage-23.2`) | 使用 `system-uncached`，按 `pitch=ALIGN(w/4*5,256)`、`Y=pitch*ALIGN(h,16)`、`total=ALIGN(Y+Y/2,4096)` 分配。宽度按 4 个采样补齐，Codec2 保留可见裁剪。额外强制线性布局仅用于 ABGR8888 扫描输出。 |
+| Waydroid HWC | [waydroid-hwc-nv15.patch](../packages/waydroid-hwc/patches/waydroid-hwc-nv15.patch) | `waydroid/android_hardware_waydroid` (`ce61fbc895d1`) | 每次提交独立创建 `wl_buffer` 和 `sw_sync` 时间线。显示端按代理保留在途对象，收到对应的 `wl_buffer.release` 后推进围栏。视频与 OSD 子表面随父表面一起提交。 |
+| 宿主 Weston 与启动器 | [weston-14-nv15.patch](../packages/weston-nv15/patches/weston-14-nv15.patch)、[d3588-weston](../userpatches/extensions/d3588-graphics/d3588-weston) | Debian 13 Weston 14.0.2 | 使用独立 DRM fd 导入线性 NV15，显式记录 fd 所有权。启动前检查私有 Weston 和模块，失败则使用系统 Weston。按已选 DRM 设备和唯一已接入的 HDMI 连接器请求 10 bpc。 |
 
 ## 本次修订的构建与验收边界
 
-- 三份补丁分别应用到表中干净的上游源码。已应用旧版时先还原旧补丁。同步 Codec2 源码时带上新增的 [Nv15Copy.h](../tools/android/rkmpp/Nv15Copy.h)。该实现依赖上述 minigbm 的 144 字节 CROS payload。NV15 仅供视频直通，Codec2 直接映射 DMA-BUF 写入，通用 Gralloc `lock` 和 GLES 采样均不支持。
+- 三份补丁分别应用到表中干净的上游源码。已应用旧版时先还原旧补丁。同步 Codec2 源码时带上新增的 [Nv15Copy.h](../packages/c2-rkmpp/Nv15Copy.h)。该实现依赖上述 minigbm 的 144 字节 CROS payload。NV15 仅供视频直通，Codec2 直接映射 DMA-BUF 写入，通用 Gralloc `lock` 和 GLES 采样均不支持。
 - HWC 和 Weston 需配套更新。HWC 要求 `weston_direct_display_v1` 和 `d3588_nv15_scanout_v1` 同时存在。后者只标识补丁，具体帧能否直通仍取决于 KMS 平面、缩放、带宽和 OSD 组合。当前支持单个不旋转、全局不透明的视频层，需要启用背景子表面。缺少能力时拒绝提交，不自动降到 8-bit。
 - 启动器仅在启动前检查失败时回退。执行 Weston 后发生的 DRM/EGL 初始化错误仍由服务管理器处理。`color_depth` 写入失败会记录日志并继续启动，最终色深需要在 modeset 后核对。
-- [nv15_copy_test.cpp](../tools/android/rkmpp/nv15_copy_test.cpp) 可独立运行。宿主 [nv15_test.cpp](../tools/android/rkmpp/nv15_test.cpp) 的可选第三个参数为参考首帧，可用 `ffmpeg -i input.mkv -map 0:v:0 -frames:v 1 -pix_fmt yuv420p10le -f rawvideo first.yuv` 生成。不提供参考帧时只检查解码和导入。[nv15_weston.cpp](../tools/android/rkmpp/nv15_weston.cpp) 检查呈现反馈、`ZERO_COPY` 和释放计数，事件等待设有超时。仍需结合 VOP2 和 HDMI 实际状态判断输出位深。
+- [nv15_copy_test.cpp](../packages/c2-rkmpp/nv15_copy_test.cpp) 可独立运行。宿主 [nv15_test.cpp](../packages/c2-rkmpp/nv15_test.cpp) 的可选第三个参数为参考首帧，可用 `ffmpeg -i input.mkv -map 0:v:0 -frames:v 1 -pix_fmt yuv420p10le -f rawvideo first.yuv` 生成。不提供参考帧时只检查解码和导入。[nv15_weston.cpp](../packages/c2-rkmpp/nv15_weston.cpp) 检查呈现反馈、`ZERO_COPY` 和释放计数，事件等待设有超时。仍需结合 VOP2 和 HDMI 实际状态判断输出位深。
 - 本次修订尚未整机验收。重点复测连续复用同一缓冲区、暂停后退桌面、分辨率切换、弹窗与进度条、返回纯 UI 和 8-bit 播放，并观察每帧导入往返的耗时、fd 数和内存占用。
 
 ## 早期版本排障与根因记录
@@ -60,7 +60,7 @@ HEVC Main 10 码流
 ## 最终版实机复测与镜像构建集成
 
 - **多架构关键补齐**：当贝播放器（`com.dangbei.lerad.videoposter`）为 32 位 `armeabi-v7a` 应用，其进程内 `GraphicBufferMapper::importBuffer` 加载 `/vendor/lib/libminigbm_gralloc_gbm_mesa.so`；同步编译并部署 **64 位 + 32 位** `libminigbm_gralloc_gbm_mesa.so` 后，经 Code Review 修订的全套 4 层组件在 D-3588 实机上确认 4K HEVC 10-bit 与 4K H.264 均正常流畅播放（`Cluster0-win0: AB24 zpos 11` + `Esmart2-win0: NV15 zpos 10`，HDMI `YUV444 / 10 bit`）。
-- **已接入自动构建与初始化脚本**（下次编译刷写镜像即可开箱生效）：
-  1. **宿主 Weston 14 NV15**：[d3588-graphics.sh](../userpatches/extensions/d3588-graphics/d3588-graphics.sh) 在构建 Trixie 镜像时自动执行 [install-weston-nv15.sh](../userpatches/extensions/d3588-graphics/install-weston-nv15.sh)，应用 [weston-14-nv15.patch](../userpatches/extensions/d3588-graphics/weston-14-nv15.patch) 编译安装 `/opt/weston-nv15` 与 `modetest`（所有 `-dev` 依赖仅解压于临时目录），由 [d3588-weston](../userpatches/extensions/d3588-graphics/d3588-weston) 自动设置 HDMI `color_depth=10` 并启动。
+- **已接入自动构建与初始化脚本**：
+  1. **宿主 Weston 14 NV15** 已切换为[独立预编译](../packages/README.md)。先运行 `make -C packages release-linux`，将运行包和校验文件一起纳入版本管理。[图形扩展](../userpatches/extensions/d3588-graphics/d3588-graphics.sh) 在构建镜像时离线安装，由 [d3588-weston](../userpatches/extensions/d3588-graphics/d3588-weston) 请求 HDMI 10-bit。新打包方式仍需刷机复验。
   2. **Waydroid Vendor Overlay**：[d3588-atv.sh](../userpatches/extensions/d3588-atv/d3588-atv.sh) 将已验收的 `vendor-nv15-overlay.tgz`（SHA-256 `28b6b58da3392eb1a24ae5bf9782dbf4552abac1c270cf54197ed4a6549020d5`，包含 `c2-rkmpp` 服务与库、64/32 位 `libminigbm_gralloc_gbm_mesa.so`、`hwcomposer.waydroid.so` 与 `media_codecs_rkmpp.xml`）及启用 `rkmpp` 优先级的 [media_codecs.xml](../userpatches/extensions/d3588-atv/media_codecs.xml) 打入 `/usr/local/lib/d3588-atv/`；首次运行 `sudo atv import <DIR>` 时由 [import.py](../userpatches/extensions/d3588-atv/import.py) 自动安全校验并解压至 `/var/lib/waydroid/overlay/`。
   3. **LXC `/dev/mpp_service` 挂载**：[startup.sh](../userpatches/extensions/d3588-atv/startup.sh) 新增 `configure_mpp`，由 [atv](../userpatches/extensions/d3588-atv/atv) 在每次 `configure_gpu` 后幂等写入 `lxc.mount.entry = /dev/mpp_service dev/mpp_service none bind,create=file,optional 0 0`。

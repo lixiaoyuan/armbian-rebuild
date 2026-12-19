@@ -1,5 +1,7 @@
 # D3588 Armbian 构建与发布
 
+> Server 和 ATV 共用[预编译 Weston](../packages/README.md)。首次构建前确认图形扩展已有 `weston-nv15-arm64.tgz` 和同名 `.sha256`。缺少时先在 Linux 虚拟机执行 `make -C packages release-linux`，或使用独立的 Prebuild Weston NV15 工作流。镜像构建不会下载 Weston 源码。
+
 在 GitHub Actions → D3588 Armbian → Run workflow 中每次选择一个变体。`server` 提供 CLI，`atv` 额外安装 Waydroid，刷机后按[首次安装说明](../README.md)上传并导入两个 ZIP。两者均使用 Debian 13 Trixie、Rockchip vendor 6.1.x 和 `rk3588-lz-d3588-bsp61.dtb`，DTB 直接启用 Panthor。回退需要刷回完整旧镜像。
 
 CI 和[本地构建](local-build.md)使用同一个 [Armbian 构建框架提交](https://github.com/armbian/build/commit/fd4edc24285d3374fc99206a52dd77239f78fa8a)。框架为 `orangepi5-plus` 选择 `armbian/linux-rockchip` 的 `rk-6.1-rkr7.2`，内核补丁号随分支更新。配置启用 headers 和 `armbian-firmware-full`，供 AIC8800 DKMS 与 Panthor CSF 固件使用。板端用 `uname -r` 核对内核（例如 `6.1.172-vendor-rk35xx`），用 `cat /boot/d3588-kernel-commit` 核对源码提交。
