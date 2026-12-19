@@ -2,13 +2,22 @@
 # Linux BSP only. Never installs tools, edits DT, mounts storage or changes permissions.
 set -euo pipefail
 cd "$(dirname "$0")"
-case ${1-} in mpp|rga|all) mode=$1;; *) echo 'Usage: bash check-video.sh mpp|rga|all --isolated-lab' >&2; exit 2;; esac
-[[ $# == 2 && $2 == --isolated-lab ]] || { echo 'Refusing: no lab confirmation' >&2; exit 2; }
+source ./checks.sh
+case ${1-} in mpp|rga|all) mode=$1;; *) echo 'Usage: bash check-video.sh mpp|rga|all --isolated-lab|--temporary-emmc' >&2; exit 2;; esac
+[[ $# == 2 && ( $2 == --isolated-lab || $2 == --temporary-emmc ) ]] || { echo 'Refusing: select an explicit test mode' >&2; exit 2; }
 (( EUID != 0 )) || { echo 'Run as an unprivileged user' >&2; exit 1; }
 root=$(findmnt -no SOURCE /)
-[[ $root =~ ^/dev/mmcblk[0-9]+p[0-9]+$ ]] || { echo 'Need a separate SD card root'; exit 1; }
+[[ $root =~ ^/dev/mmcblk[0-9]+p[0-9]+$ ]] || { echo 'Expected an MMC block partition as root'; exit 1; }
 part=${root##*/}
-[[ $(cat /sys/class/block/${part%p*}/device/type) == SD ]] || { echo 'Not SD'; exit 1; }
+medium=$(cat /sys/class/block/${part%p*}/device/type)
+if [[ $2 == --temporary-emmc ]]; then
+    export TMPDIR=/tmp
+    echo 'Temporary eMMC test only. This does not qualify the SD image.'
+fi
+video_medium_ok "$2" "$medium" "$(findmnt -nro FSTYPE -T "${TMPDIR:-/tmp}")" || {
+    echo 'Expected separate SD root, or explicit temporary eMMC mode with /tmp on tmpfs' >&2
+    exit 1
+}
 bash ./preflight.sh bsp
 sha256sum -c SHA256SUMS
 unverified(){ echo "UNVERIFIED: $* (see docs/HARDWARE.md)" >&2; exit 3; }

@@ -2,6 +2,11 @@
 # Shared by the read-only board preflight and the GPU workload test.
 vendor_kernel(){ [[ $1 =~ ^6\.1\.[0-9]+-vendor-rk35xx$ ]]; }
 
+video_medium_ok(){
+    [[ $1 == --isolated-lab && $2 == SD ]] ||
+        [[ $1 == --temporary-emmc && $2 == MMC && $3 == tmpfs ]]
+}
+
 panthor_bound(){
     local node
     for node in /sys/class/drm/renderD*; do

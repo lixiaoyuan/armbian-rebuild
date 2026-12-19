@@ -11,6 +11,12 @@ for mode in R1 R2 A1; do
 done
 reject bash check-video.sh mpp
 source ./checks.sh
+video_medium_ok --isolated-lab SD ext4
+video_medium_ok --temporary-emmc MMC tmpfs
+reject video_medium_ok --temporary-emmc MMC ext4
+reject video_medium_ok --temporary-emmc SD tmpfs
+reject video_medium_ok --isolated-lab MMC tmpfs
+reject video_medium_ok --unknown MMC tmpfs
 vendor_kernel 6.1.172-vendor-rk35xx
 reject vendor_kernel 6.1.172-current-rk35xx
 reject vendor_kernel 6.12.1-vendor-rk35xx
