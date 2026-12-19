@@ -1,0 +1,243 @@
+--- a/cros_gralloc/cros_gralloc_helpers.cc
++++ b/cros_gralloc/cros_gralloc_helpers.cc
+@@ -77,6 +77,8 @@
+ #if ANDROID_API_LEVEL >= 30
+ 	case HAL_PIXEL_FORMAT_YCBCR_P010:
+ 		return DRM_FORMAT_P010;
++	case 0x7F420015: /* HAL_PIXEL_FORMAT_RK_NV15 */
++		return DRM_FORMAT_NV15;
+ #endif
+ 	case HAL_PIXEL_FORMAT_DEPTH_16:
+ 		return DRM_FORMAT_DEPTH16;
+--- a/cros_gralloc/cros_gralloc_driver.cc
++++ b/cros_gralloc/cros_gralloc_driver.cc
+@@ -203,6 +203,11 @@
+ 	uint64_t resolved_use_flags;
+ 	struct combination *combo;
+ 	int ret = 0;
++
++	/* Legacy usage conversion may turn PROTECTED into LINEAR. */
++	if (descriptor->drm_format == DRM_FORMAT_NV15 &&
++	    (descriptor->droid_usage & (GRALLOC_USAGE_PROTECTED | GRALLOC_USAGE_CURSOR)))
++		return false;
+ 
+ 	uint64_t use_flags = descriptor->use_flags;
+ 	if (is_running_with_software_rendering_ && (use_flags & BO_USE_GPU_HW) != 0) {
+--- a/cros_gralloc/gralloc0/gralloc0.cc
++++ b/cros_gralloc/gralloc0/gralloc0.cc
+@@ -310,6 +310,10 @@
+ 
+ 		if (strides[0] != hnd->strides[0]) {
+ 			uint32_t bytes_per_pixel = drv_bytes_per_pixel_from_format(hnd->format, 0);
++			if (!bytes_per_pixel) {
++				ret = -ENOTSUP;
++				break;
++			}
+ 			*out_stride = DIV_ROUND_UP(strides[0], bytes_per_pixel);
+ 		} else {
+ 			*out_stride = hnd->pixel_stride;
+--- a/cros_gralloc/cros_gralloc_buffer.cc
++++ b/cros_gralloc/cros_gralloc_buffer.cc
+@@ -356,6 +356,8 @@
+ 	void *vaddr = nullptr;
+ 
+ 	memset(addr, 0, DRV_MAX_PLANES * sizeof(*addr));
++	if (hnd_->format == DRM_FORMAT_NV15)
++		return -ENOTSUP;
+ 
+ 	if (map_flags) {
+ 		if (lock_data_[0]) {
+--- a/drv.c
++++ b/drv.c
+@@ -546,7 +546,8 @@
+ 	/* No CPU access for protected buffers. */
+ 	assert(!(bo->meta.use_flags & BO_USE_PROTECTED));
+ 
+-	if (bo->is_test_buffer)
++	/* Packed NV15 is accessed directly via synchronized DMA-BUF I/O. */
++	if (bo->is_test_buffer || bo->meta.format == DRM_FORMAT_NV15)
+ 		return MAP_FAILED;
+ 
+ 	mapping.rect = *rect;
+@@ -794,6 +795,10 @@
+ 	struct driver *drv = bo->drv;
+ 	uint32_t bytes_per_pixel = 0;
+ 	uint32_t map_stride = 0;
++
++	/* Only complete five-byte blocks hold addressable groups of four pixels. */
++	if (bo->meta.format == DRM_FORMAT_NV15)
++		return (bo->meta.strides[0] / 5) * 4;
+ 
+ 	bytes_per_pixel = drv_bytes_per_pixel_from_format(bo->meta.format, 0);
+ 
+--- a/drv_helpers.c
++++ b/drv_helpers.c
+@@ -69,6 +69,14 @@
+ 	.bytes_per_pixel = { 8 }
+ };
+ 
++/* Each plane packs four 10-bit samples per block. No integral bytes/pixel. */
++static const struct planar_layout nv15_layout = {
++	.num_planes = 2,
++	.horizontal_subsampling = { 1, 2 },
++	.vertical_subsampling = { 1, 2 },
++	.bytes_per_pixel = { 0, 0 }
++};
++
+ static const struct planar_layout biplanar_yuv_420_layout = {
+ 	.num_planes = 2,
+ 	.horizontal_subsampling = { 1, 2 },
+@@ -112,6 +120,9 @@
+ 	case DRM_FORMAT_NV12:
+ 	case DRM_FORMAT_NV21:
+ 		return &biplanar_yuv_420_layout;
++
++	case DRM_FORMAT_NV15:
++		return &nv15_layout;
+ 
+ 	case DRM_FORMAT_P010:
+ 		return &biplanar_yuv_p010_layout;
+@@ -245,6 +256,11 @@
+ 	const struct planar_layout *layout = layout_from_format(format);
+ 	assert(plane < layout->num_planes);
+ 
++	if (format == DRM_FORMAT_NV15) {
++		uint64_t pitch = ((uint64_t)width + 3) / 4 * 5;
++		return pitch <= UINT32_MAX ? (uint32_t)pitch : 0;
++	}
++
+ 	uint32_t plane_width = DIV_ROUND_UP(width, layout->horizontal_subsampling[plane]);
+ 	uint32_t stride = plane_width * layout->bytes_per_pixel[plane];
+ 
+--- a/gbm_mesa_driver/gbm_mesa_internals.cpp
++++ b/gbm_mesa_driver/gbm_mesa_internals.cpp
+@@ -37,6 +37,8 @@
+ #include <glob.h>
+ #include <iterator>
+ #include <linux/dma-buf.h>
++#include <linux/dma-heap.h>
++#include <sys/ioctl.h>
+ #include <log/log.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -282,10 +284,69 @@
+ 	       std::end(supported_formats);
+ }
+ 
++static int nv15_layout(struct bo_metadata *meta)
++{
++	/* HWC adds TEXTURE to SCANOUT even for overlay-only video. */
++	const uint64_t allowed = BO_USE_SCANOUT | BO_USE_LINEAR | BO_USE_HW_VIDEO_DECODER |
++		BO_USE_SW_READ_OFTEN | BO_USE_SW_READ_RARELY | BO_USE_SW_WRITE_OFTEN |
++		BO_USE_SW_WRITE_RARELY | ((meta->use_flags & BO_USE_SCANOUT) ? BO_USE_TEXTURE : 0);
++	if (!meta->use_flags || (meta->use_flags & BO_USE_PROTECTED) || (meta->use_flags & ~allowed))
++		return -EINVAL;
++
++	const uint32_t width = meta->width, height = meta->height;
++	if (!width || !height || width > 16384 || height > 16384 || width % 4 || height % 2)
++		return -EINVAL;
++
++	/* Bounds above also guarantee that these aligned products fit in uint64_t. */
++	const uint64_t pitch = ALIGN(uint64_t(width / 4) * 5, 256ULL);
++	const uint64_t rows = ALIGN(uint64_t(height), 16ULL);
++	const uint64_t y = pitch * rows;
++	const uint64_t total = ALIGN(y + y / 2, 4096ULL);
++	if (total > UINT32_MAX)
++		return -EOVERFLOW;
++
++	meta->strides[0] = meta->strides[1] = static_cast<uint32_t>(pitch);
++	meta->offsets[1] = meta->sizes[0] = static_cast<uint32_t>(y);
++	meta->sizes[1] = static_cast<uint32_t>(y / 2);
++	meta->total_size = static_cast<size_t>(total);
++	meta->format_modifier = DRM_FORMAT_MOD_LINEAR;
++	return 0;
++}
++
++static int nv15_create(struct bo *bo, bool test_only)
++{
++	int ret = nv15_layout(&bo->meta);
++	if (ret || test_only)
++		return ret;
++
++	UniqueFd heap(open("/dev/dma_heap/system-uncached", O_RDONLY | O_CLOEXEC));
++	if (!heap)
++		return -errno;
++	struct dma_heap_allocation_data alloc = {};
++	alloc.len = bo->meta.total_size;
++	alloc.fd_flags = O_RDWR | O_CLOEXEC;
++	if (ioctl(heap.Get(), DMA_HEAP_IOCTL_ALLOC, &alloc) < 0)
++		return -errno;
++
++	auto priv = std::make_unique<GbmMesaBoPriv>();
++	priv->fds[0] = UniqueFd(alloc.fd);
++	priv->fds[1] = UniqueFd(fcntl(priv->fds[0].Get(), F_DUPFD_CLOEXEC, 0));
++	if (!priv->fds[1])
++		return -errno;
++	bo->inode = drv_get_inode(priv->fds[0].Get());
++	if (!bo->inode)
++		return -EIO;
++	bo->priv = priv.release();
++	return 0;
++}
++
+ int gbm_mesa_bo_create2(struct bo *bo, uint32_t width, uint32_t height, uint32_t format,
+ 			uint64_t use_flags, bool test_only)
+ {
+ 	uint64_t use_flags_copy = use_flags;
++
++	if (format == DRM_FORMAT_NV15)
++		return nv15_create(bo, test_only);
+ 
+ 	/* Check if format is supported */
+ 	if (!is_format_supported(format)) {
+@@ -318,7 +379,8 @@
+ 		.height = height,
+ 		.drm_format = wr->get_gbm_format(format) ? format : 0,
+ 		.use_scanout = unmask64(&use_flags, BO_USE_SCANOUT | BO_USE_CURSOR),
+-		.force_linear = sw_mask,
++		.force_linear = sw_mask || (format == DRM_FORMAT_ABGR8888 &&
++					    (use_flags_copy & BO_USE_SCANOUT)),
+ 		.needs_map_stride = sw_mask,
+ 	};
+ 
+@@ -436,12 +498,26 @@
+ 		drv_loge("%s bo isn't empty", __func__);
+ 		return -EINVAL;
+ 	}
+-	auto priv = new GbmMesaBoPriv();
++	if (data->format == DRM_FORMAT_NV15) {
++		/* drv_bo_import fills the actual metadata after this callback. */
++		auto expected = bo->meta;
++		struct stat y, uv;
++		if (nv15_layout(&expected) || data->format_modifier != DRM_FORMAT_MOD_LINEAR ||
++		    data->strides[0] != expected.strides[0] || data->strides[1] != expected.strides[1] ||
++		    data->offsets[0] || data->offsets[1] != expected.offsets[1] ||
++		    fstat(data->fds[0], &y) || fstat(data->fds[1], &uv) ||
++		    y.st_dev != uv.st_dev || y.st_ino != uv.st_ino || y.st_size < 0 ||
++		    uint64_t(y.st_size) < expected.total_size || uint64_t(y.st_size) > UINT32_MAX)
++			return -EINVAL;
++	}
++	auto priv = std::make_unique<GbmMesaBoPriv>();
+ 	for (size_t plane = 0; plane < bo->meta.num_planes; plane++) {
+-		priv->fds[plane] = UniqueFd(dup(data->fds[plane]));
+-	}
+-
+-	bo->priv = priv;
++		priv->fds[plane] = UniqueFd(fcntl(data->fds[plane], F_DUPFD_CLOEXEC, 0));
++		if (!priv->fds[plane])
++			return -errno;
++	}
++
++	bo->priv = priv.release();
+ 
+ 	/* Defer GBM import to gbm_mesa_bo_map */
+ 	return 0;
+@@ -498,7 +574,7 @@
+ 
+ int gbm_mesa_bo_get_plane_fd(struct bo *bo, size_t plane)
+ {
+-	return dup(((GbmMesaBoPriv *)bo->priv)->fds[plane].Get());
++	return fcntl(((GbmMesaBoPriv *)bo->priv)->fds[plane].Get(), F_DUPFD_CLOEXEC, 0);
+ }
+ 
+ void *gbm_mesa_bo_map(struct bo *bo, struct vma *vma, uint32_t map_flags)

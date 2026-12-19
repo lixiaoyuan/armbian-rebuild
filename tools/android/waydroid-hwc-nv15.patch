@@ -1,0 +1,990 @@
+--- a/hwcomposer/Android.bp
++++ b/hwcomposer/Android.bp
+@@ -72,8 +72,8 @@
+         "-Wall",
+         "-Werror",
+     ],
+-    generated_sources: ["wayland_android_client_protocol_sources"],
+-    generated_headers: ["wayland_android_client_protocol_headers"],
++    generated_sources: ["wayland_android_client_protocol_sources", "waydroid_direct_display_sources"],
++    generated_headers: ["wayland_android_client_protocol_headers", "waydroid_direct_display_headers"],
+ }
+ 
+ // Generate wayland-android protocol source file
+@@ -92,3 +92,20 @@
+     cmd: "$(location wayland_scanner) client-header < $(in) > $(out)",
+     out: ["wayland-android-client-protocol.h"],
+ }
++
++// Generate weston-direct-display protocol source file
++genrule {
++    name: "waydroid_direct_display_sources",
++    srcs: ["weston-direct-display.xml"],
++    tools: ["wayland_scanner"],
++    cmd: "$(location wayland_scanner) code < $(in) > $(out)",
++    out: ["weston-direct-display-client-protocol.c"],
++}
++// Generate weston-direct-display protocol header file
++genrule {
++    name: "waydroid_direct_display_headers",
++    srcs: ["weston-direct-display.xml"],
++    tools: ["wayland_scanner"],
++    cmd: "$(location wayland_scanner) client-header < $(in) > $(out)",
++    out: ["weston-direct-display-client-protocol.h"],
++}
+--- /dev/null
++++ b/hwcomposer/weston-direct-display.xml
+@@ -0,0 +1,82 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="weston_direct_display">
++
++  <copyright>
++    Copyright © 2019 Collabora Ltd.
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <interface name="weston_direct_display_v1" version="1">
++    <description summary="weston direct display">
++      Weston extension to instruct the compositor to avoid any import
++      of the dmabuf created by 'linux-dmabuf' protocol other than the display
++      controller.
++
++      Compositors are already going to use direct scan-out as much as possible but
++      there's no assurance that while doing so, they won't first import the dmabuf
++      in to the GPU. This extension assures the client that the compositor will
++      never attempt to import in to the GPU and pass it directly to the display
++      controller.
++
++      Clients can make use of this extension to pass the dmabuf buffer to the
++      display controller, potentially increasing the performance and lowering the
++      bandwidth usage.
++
++      Lastly, clients can make use of this extension in tandem with content-protection
++      one thus avoiding any GPU interaction and providing a secure-content path.
++      Also, in some cases, the memory where dmabuf are allocated are in specially
++      crafted memory zone which would be seen as an illegal memory access when the
++      GPU will attempt to read it.
++
++      WARNING: This interface by design might break screenshoting functionality
++      as compositing might be involved while doing that. Also, do note, that in
++      case the dmabufer provided can't be imported by KMS, the client connection
++      will be terminated.
++
++      WARNING: This extension requires 'linux-dmabuf' protocol and
++      'zwp_linux_buffer_params_v1' be already created by 'zwp_linux_buffer_v1'.
++    </description>
++
++    <request name="enable">
++      <description summary="forward buffer to display controller">
++      This request tells the compositor not to import the dmabuf to the GPU
++      in order to bypass it entirely, such that the buffer will be directly
++      scanned-out by the display controller. If HW is not capable/or there
++      aren't any available resources to directly scan-out the buffer, a
++      placeholder should be installed in-place by the compositor. The
++      compositor may perform checks on the dmabuf and refuse to create a
++      wl_buffer if the dmabuf seems unusable for being used directly.
++
++      Assumes that 'zwp_linux_buffer_params_v1' was already created
++      by 'zwp_linux_dmabuf_v1_create_params'.
++      </description>
++      <arg name="dmabuf" type="object" interface="zwp_linux_buffer_params_v1"
++           summary="enable direct-display for dmabuf buffer"/>
++    </request>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy factory object">
++        Destroys the factory object, but does not affect any other objects.
++      </description>
++    </request>
++  </interface>
++
++</protocol>
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -29,9 +29,11 @@
+ #include <memory>
+ 
+ #include <linux/memfd.h>
++#include <sys/stat.h>
+ #include <sys/syscall.h>
+ #include <drm_fourcc.h>
+ #include <wayland-client.h>
++#include <libsync/sw_sync.h>
+ 
+ #include <log/log.h>
+ #include <ui/Rect.h>
+@@ -40,6 +42,10 @@
+ #include <cros_gralloc/cros_gralloc_handle.h>
+ 
+ #include "linux-dmabuf-unstable-v1-client-protocol.h"
++#include "weston-direct-display-client-protocol.h"
++#ifndef DRM_FORMAT_NV15
++#define DRM_FORMAT_NV15 fourcc_code('N', 'V', '1', '5')
++#endif
+ #include "wayland-android-client-protocol.h"
+ 
+ #include "egl-tools.h"
+@@ -66,7 +72,101 @@
+     const wl_buffer_listener buffer_listener {
+         [](void *, struct wl_buffer *) {}
+     };
+-}
++    const wl_buffer_listener nv15_buffer_listener {
++        [](void *data, struct wl_buffer *proxy) {
++            auto *d = static_cast<struct display *>(data);
++            std::unique_ptr<buffer> completed;
++            {
++                std::lock_guard<std::mutex> lock(d->nv15_mutex);
++                auto it = d->nv15_inflight.find(proxy);
++                if (it == d->nv15_inflight.end()) return;
++                completed = std::move(it->second);
++                d->nv15_inflight.erase(it);
++            }
++            // No Wayland calls under nv15_mutex. One proxy, one timeline, one use.
++            int ret;
++            do {
++                ret = sw_sync_timeline_inc(completed->release_timeline_fd, 1);
++            } while (ret < 0 && errno == EINTR);
++            if (ret < 0) {
++                ALOGE("NV15 release failed: %s", strerror(errno));
++                d->nv15_global.store(0);
++                // Closing the timeline retires outstanding points with an error.
++            }
++        }
++    };
++
++    const cros_gralloc_handle *checked_cros(buffer_handle_t handle) {
++        constexpr int words = (sizeof(cros_gralloc_handle) - sizeof(native_handle_t)) / sizeof(int);
++        if (!handle || handle->version != sizeof(native_handle_t) || handle->numFds < 1 ||
++            handle->numFds > DRV_MAX_FDS || handle->numInts != words - handle->numFds)
++            return nullptr;
++        auto *cros = reinterpret_cast<const cros_gralloc_handle *>(handle);
++        return cros->magic == 0xABCDDCBAu ? cros : nullptr;
++    }
++
++    // Keep import replies off the main event queue. A failed async import must
++    // not run the generic create_immed abort handler or dispatch window callbacks.
++    wl_buffer *import_nv15(struct display *d, const cros_gralloc_handle *cros) {
++        if (!d->nv15_global.load() || !d->direct_display || !d->dmabuf ||
++            cros->num_planes != 2 || cros->numFds != (cros->reserved_region_size ? 3 : 2) ||
++            (cros->reserved_region_size && cros->fds[2] < 0) || cros->tiling ||
++            cros->droid_format != 0x7F420015 || (cros->usage & GRALLOC_USAGE_PROTECTED) ||
++            cros->format_modifier != DRM_FORMAT_MOD_LINEAR ||
++            !cros->width || cros->width > 4096 || cros->width % 4 ||
++            !cros->height || cros->height > 2304 || cros->height % 2) return nullptr;
++        const uint32_t pitch = (cros->width / 4 * 5 + 255u) & ~255u;
++        const uint32_t y = pitch * ((cros->height + 15u) & ~15u);
++        const uint32_t total = (y + y / 2 + 4095u) & ~4095u;
++        struct stat a{}, b{};
++        if (cros->total_size <= cros->reserved_region_size ||
++            cros->total_size - cros->reserved_region_size != total ||
++            cros->strides[0] != pitch || cros->strides[1] != pitch ||
++            cros->offsets[0] || cros->offsets[1] != y ||
++            cros->sizes[0] != y || cros->sizes[1] != y / 2 ||
++            fstat(cros->fds[0], &a) || fstat(cros->fds[1], &b) ||
++            a.st_dev != b.st_dev || a.st_ino != b.st_ino || a.st_size < 0 ||
++            uint64_t(a.st_size) < total) return nullptr;
++        auto *queue = wl_display_create_queue(d->display);
++        if (!queue) return nullptr;
++        auto *params = zwp_linux_dmabuf_v1_create_params(d->dmabuf);
++        if (!params) {
++            wl_event_queue_destroy(queue);
++            return nullptr;
++        }
++        wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(params), queue);
++        wl_buffer *result = nullptr;
++        static const zwp_linux_buffer_params_v1_listener listener = {
++            [](void *p, zwp_linux_buffer_params_v1 *, wl_buffer *b) {
++                *static_cast<wl_buffer **>(p) = b;
++            },
++            [](void *, zwp_linux_buffer_params_v1 *) { ALOGE("Weston rejected NV15"); }
++        };
++        if (zwp_linux_buffer_params_v1_add_listener(params, &listener, &result) == 0) {
++            weston_direct_display_v1_enable(d->direct_display, params);
++            for (unsigned i = 0; i < 2; ++i)
++                zwp_linux_buffer_params_v1_add(params, cros->fds[i], i, cros->offsets[i],
++                                              cros->strides[i], 0, 0);
++            zwp_linux_buffer_params_v1_create(params, cros->width, cros->height, DRM_FORMAT_NV15, 0);
++            if (wl_display_roundtrip_queue(d->display, queue) < 0 && result) {
++                wl_buffer_destroy(result);
++                result = nullptr;
++            }
++        }
++        if (result) wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(result), nullptr);
++        zwp_linux_buffer_params_v1_destroy(params);
++        wl_event_queue_destroy(queue);
++        return result;
++    }
++}
++
++bool is_nv15_layer(const hwc_layer_1 *layer) {
++    if (!layer || layer->compositionType == HWC_BACKGROUND ||
++        layer->compositionType == HWC_SIDEBAND) return false;
++    const auto *cros = checked_cros(layer->handle);
++    return cros && cros->format == DRM_FORMAT_NV15;
++}
++
+ std::unique_ptr<buffer> create_shm_wl_buffer(display *display, const buffer_metadata& metadata, buffer_handle_t handle) {
+     std::unique_ptr<buffer> buf { new buffer() };
+ 
+@@ -246,12 +346,14 @@
+     };
+ }
+ buffer_metadata get_buffer_metadata_cros(display *, hwc_layer_1_t *layer, size_t) {
+-    auto handle = reinterpret_cast<const cros_gralloc_handle *>(layer->handle);
++    auto handle = checked_cros(layer->handle);
++    if (!handle) return {};
+     return {
+             handle->height,
+             handle->width,
+             handle->pixel_stride,
+-            static_cast<uint32_t>(handle->droid_format)
++            static_cast<uint32_t>(handle->droid_format),
++            handle->id
+     };
+ }
+ 
+@@ -263,7 +365,21 @@
+     return create_dmabuf_wl_buffer(display, metadata, drm_handle->prime_fd, -1 /* compute drm format */, drm_handle->stride, 0 /* offset */, drm_handle->modifier, handle);
+ }
+ std::unique_ptr<buffer> create_buffer_cros(display *display, const buffer_metadata& metadata, buffer_handle_t handle) {
+-    auto *cros_handle = reinterpret_cast<const cros_gralloc_handle *>(handle);
++    auto *cros_handle = checked_cros(handle);
++    if (!cros_handle) return nullptr;
++    if (cros_handle->format == DRM_FORMAT_NV15) {
++        auto buf = std::make_unique<buffer>();
++        buf->metadata = metadata;
++        buf->handle = handle;
++        buf->release_timeline_fd = sw_sync_timeline_create();
++        if (buf->release_timeline_fd < 0) return nullptr;
++        buf->release_fence_fd = sw_sync_fence_create(buf->release_timeline_fd, "nv15_release", 1);
++        if (buf->release_fence_fd < 0) return nullptr;
++        buf->wl_buffer = import_nv15(display, cros_handle);
++        if (!buf->wl_buffer || wl_buffer_add_listener(buf->wl_buffer, &nv15_buffer_listener, display))
++            return nullptr;
++        return buf;
++    }
+     return create_dmabuf_wl_buffer(display, metadata, cros_handle->fds[0], cros_handle->format, cros_handle->strides[0], cros_handle->offsets[0], cros_handle->format_modifier, handle);
+ }
+ std::unique_ptr<buffer> create_buffer_android(display *display, const buffer_metadata& metadata, buffer_handle_t handle) {
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -30,6 +30,7 @@
+ #include <string>
+ #include <sstream>
+ #include <functional>
++#include <utility>
+ 
+ #include <log/log.h>
+ #include <cutils/properties.h>
+@@ -93,6 +94,12 @@
+              * It's possible that a new buffer got the same handle after the old one was destroyed
+              * At least check for the metadata to match. This way this situation is hopefully unlikely */
+             if (it->second->metadata != metadata) {
++                ALOGI("hwc buffer_map mismatch handle=%p old_id=%u new_id=%u fmt=0x%x",
++                      handle, it->second->metadata.id, metadata.id, metadata.format);
++                for (auto &entry : pdev->display->windows) {
++                    if (entry.second->last_layer_buffer == it->second.get())
++                        entry.second->last_layer_buffer = nullptr;
++                }
+                 pdev->display->buffer_map.erase(it);
+             } else {
+                 return it->second.get();
+@@ -104,6 +111,10 @@
+     buffer *get_wl_buffer(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1_t *layer, size_t pos) {
+         const auto& gralloc_handler = pdev->gralloc_handler;
+         auto metadata = gralloc_handler.get_buffer_metadata(pdev->display, layer, pos);
++        if (pdev->display->gtype == GrallocType::GRALLOC_CROS && is_nv15_layer(layer)) {
++            auto &ready = pdev->display->nv15_ready;
++            return ready && ready->handle == layer->handle ? ready.get() : nullptr;
++        }
+         buffer *buf = find_cached_buffer(pdev, metadata, layer->handle);
+ 
+         if (!buf) {
+@@ -192,6 +203,26 @@
+     assert(contents);
+ 
+     pdev->selected_mode = select_mode(pdev, contents);
++    // Never send scanout-only buffers to GLES or a stock Weston instance.
++    hwc_layer_1 *video = nullptr;
++    for (size_t i = 0; i < contents->numHwLayers; ++i) {
++        auto &layer = contents->hwLayers[i];
++        auto *d = pdev->display;
++        if (d->gtype != GrallocType::GRALLOC_CROS || layer.compositionType == HWC_FRAMEBUFFER_TARGET ||
++            layer.compositionType == HWC_BACKGROUND || !is_nv15_layer(&layer)) continue;
++        if (pdev->selected_mode->hidden()) {
++            layer.compositionType = HWC_OVERLAY; // closed_mode only consumes acquire fds
++            continue;
++        }
++        if (video || !d->nv15_global.load() || !d->dmabuf || !d->direct_display ||
++            !d->subcompositor || !d->viewporter ||
++            property_get_bool("persist.waydroid.no_background_subsurface", false) || layer.planeAlpha != 255 ||
++            layer.transform != 0 || (layer.flags & (HWC_SKIP_LAYER | HWC_IS_CURSOR_LAYER))) {
++            ALOGE("Unsupported NV15 composition or missing Weston NV15 backend");
++            return -EINVAL;
++        }
++        video = &layer;
++    }
+     if (pdev->selected_mode->setup_prepare(pdev, contents) != 0) {
+         return -1;
+     }
+@@ -206,7 +237,8 @@
+         if (contents->hwLayers[i].flags & HWC_SKIP_LAYER)
+             continue;
+ 
+-        if (pdev->selected_mode->prepare(&contents->hwLayers[i], i) != 0) {
++        if (pdev->selected_mode->prepare(&contents->hwLayers[i], i) != 0 ||
++            (video == &contents->hwLayers[i] && video->compositionType != HWC_OVERLAY)) {
+             return -1;
+         }
+     }
+@@ -334,20 +366,36 @@
+ }
+ 
+ static int apply_hwc_layer_to_surface_context(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t hwc_layer_index, surface_context &surface_context, buffer *buf = nullptr) {
+-    constexpr int acquireWarningMS = 100;
+-    int res = -1;
+-
+-    if (!buf) {
+-        buf = get_wl_buffer(pdev, hwc_layer, hwc_layer_index);
+-        if (!buf) {
+-            ALOGE("Failed to get wayland buffer");
+-            goto out;
+-        }
+-    }
+-
+-    // TODO: Implement per-hwc_layer explicit synchronization
+     hwc_layer->releaseFenceFd = -1;
+-
++    if (hwc_layer->acquireFenceFd >= 0) {
++        int fd = std::exchange(hwc_layer->acquireFenceFd, -1);
++        int ret = sync_wait(fd, 100);
++        close(fd);
++        if (ret < 0) {
++            ALOGE("Acquire fence failed, retaining previous surface");
++            return -1;
++        }
++    }
++    if (!buf) buf = get_wl_buffer(pdev, hwc_layer, hwc_layer_index);
++    if (!buf) return -1;
++    auto *d = pdev->display;
++    bool nv15 = buf == d->nv15_ready.get();
++    if (nv15) {
++        if (hwc_layer->compositionType != HWC_OVERLAY || buf->release_fence_fd < 0)
++            return -1;
++        auto *proxy = buf->wl_buffer;
++        std::lock_guard<std::mutex> lock(d->nv15_mutex);
++        d->nv15_inflight.emplace(proxy, std::move(d->nv15_ready));
++        hwc_layer->releaseFenceFd = std::exchange(buf->release_fence_fd, -1);
++    }
++    if (surface_context.last_was_nv15 != nv15) {
++        if (surface_context.is_child) {
++            wl_surface_attach(surface_context.surface, nullptr, 0, 0);
++            wl_surface_commit(surface_context.surface);
++        }
++        wl_surface_set_opaque_region(surface_context.surface, nullptr);
++        surface_context.last_was_nv15 = nv15;
++    }
+     surface_context.attach_buffer(*buf);
+     apply_surface_damage(hwc_layer, surface_context);
+     surface_context.set_buffer_transform(hwc_transform_to_buffer_transform(hwc_layer->transform));
+@@ -359,24 +407,9 @@
+         surface_context.set_buffer_scale(pdev->display->scale);
+     }
+ 
+-    // TODO: Implement explicit synchronization
+-    if (hwc_layer->acquireFenceFd != -1) {
+-        res = sync_wait(hwc_layer->acquireFenceFd, acquireWarningMS);
+-        if (res < 0 && errno == ETIME) {
+-            ALOGE("hwcomposer waited on fence %d for %d ms", hwc_layer->acquireFenceFd,
+-                  acquireWarningMS);
+-        }
+-    } else {
+-        res = 0;
+-    }
+-
++    // The release callback may destroy buf immediately after this commit.
+     wl_surface_commit(surface_context.surface);
+-
+-out:
+-    if (hwc_layer->acquireFenceFd != -1) {
+-        close(hwc_layer->acquireFenceFd);
+-    }
+-    return res;
++    return 0;
+ }
+ 
+ int apply_hwc_layer_to_window(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t hwc_layer_index, window *window) {
+@@ -417,7 +450,8 @@
+         wp_presentation_feedback_add_listener(feedback,&feedback_listener, pdev);
+     }
+ 
+-    window->last_layer_buffer = buf;
++    // Never snapshot a single-use proxy or pass packed NV15 to EGL.
++    window->last_layer_buffer = window_layer.last_was_nv15 ? nullptr : buf;
+ 
+     // Snapshot buffer should be detached by now, clean up
+     window->snapshot_buffer = nullptr;
+@@ -441,14 +475,70 @@
+     hwc_display_contents_1_t* contents = displays[HWC_DISPLAY_PRIMARY];
+     assert(contents);
+ 
+-    if (pdev->should_compose && contents->flags & HWC_GEOMETRY_CHANGED) {
+-        pdev->display->buffer_map.clear();
+-    }
+-
+     auto& mode = pdev->selected_mode;
+-    mode->setup_set(pdev, contents);
+-
++    auto *d = pdev->display;
++    auto reject = [&]() {
++        d->nv15_ready.reset();
++        for (size_t i = 0; i < contents->numHwLayers; ++i) {
++            auto &layer = contents->hwLayers[i];
++            if (layer.acquireFenceFd >= 0) close(std::exchange(layer.acquireFenceFd, -1));
++            layer.releaseFenceFd = -1;
++        }
++        contents->retireFenceFd = -1;
++        return -EINVAL;
++    };
++    if (mode->setup_set(pdev, contents) != 0) return reject();
++    bool has_client = false, has_target = false;
++    // Preflight before taking windowsMutex or modifying any surface. The private
++    // import queue cannot dispatch unrelated callbacks while waiting for Weston.
++    for (size_t i = 0; i < contents->numHwLayers; ++i) {
++        auto &layer = contents->hwLayers[i];
++        layer.releaseFenceFd = -1;
++        has_client |= layer.compositionType == HWC_FRAMEBUFFER;
++        has_target |= layer.compositionType == HWC_FRAMEBUFFER_TARGET && layer.handle;
++        if (mode->hidden() || d->gtype != GrallocType::GRALLOC_CROS || layer.compositionType != HWC_OVERLAY ||
++            !is_nv15_layer(&layer)) continue;
++        if (d->nv15_ready || !d->nv15_global.load() || !d->direct_display || !d->dmabuf)
++            return reject();
++        auto metadata = pdev->gralloc_handler.get_buffer_metadata(d, &layer, i);
++        d->nv15_ready = pdev->gralloc_handler.create_buffer(d, metadata, layer.handle);
++        if (!d->nv15_ready || d->nv15_ready->release_fence_fd < 0) {
++            ALOGE("Cannot prepare NV15 buffer and release fence");
++            return reject();
++        }
++    }
++
++    if (d->nv15_ready) {
++        if (has_client && !has_target) return reject();
++        // A failing acquire must not leave a partially committed video/OSD pair.
++        for (size_t i = 0; i < contents->numHwLayers; ++i) {
++            auto &layer = contents->hwLayers[i];
++            if (layer.acquireFenceFd < 0 || layer.compositionType == HWC_FRAMEBUFFER) continue;
++            if (layer.compositionType == HWC_FRAMEBUFFER_TARGET && (!has_client || !layer.handle)) continue;
++            if (sync_wait(layer.acquireFenceFd, 100) < 0) {
++                ALOGE("NV15 frame acquire failed at layer %zu", i);
++                return reject();
++            }
++            close(std::exchange(layer.acquireFenceFd, -1));
++        }
++    }
+     std::scoped_lock lock(pdev->display->windowsMutex);
++    if (pdev->should_compose && (contents->flags & HWC_GEOMETRY_CHANGED)) {
++        // The inactive-window snapshot reads these borrowed pointers before reset.
++        for (auto &entry : d->windows) entry.second->last_layer_buffer = nullptr;
++        d->buffer_map.clear();
++    }
++    if (d->nv15_ready) {
++        // Populate the CROS cache before the first child commit, including OSD.
++        for (size_t i = 0; i < contents->numHwLayers; ++i) {
++            auto &layer = contents->hwLayers[i];
++            if ((layer.flags & HWC_IS_CURSOR_LAYER) || !layer.handle) continue;
++            if ((layer.compositionType == HWC_FRAMEBUFFER_TARGET && has_client) ||
++                (layer.compositionType == HWC_OVERLAY && !is_nv15_layer(&layer))) {
++                if (!get_wl_buffer(pdev, &layer, i)) return reject();
++            }
++        }
++    }
+     mode->cleanup_stale_windows(pdev, contents);
+ 
+     reset_per_commit_state_window(pdev);
+@@ -460,13 +550,15 @@
+             found_cursor = true;
+             pdev->display->cursor_handler->apply_cursor(pdev, layer, l);
+         } else {
+-            mode->handle_layer(pdev, layer, l);
++            if (mode->handle_layer(pdev, layer, l) != 0)
++                ALOGE("Could not submit layer %zu", l);
+         }
+     }
+     if (!found_cursor) {
+         pdev->display->cursor_handler->reset_cursor(pdev);
+     }
+ 
++    d->nv15_ready.reset(); // hidden window or failed acquire, never submitted
+     mode->post_processing(pdev, contents);
+ 
+     for (auto& [key, window] : pdev->display->windows) {
+@@ -624,8 +716,6 @@
+ static int hwc_close(hw_device_t* dev) {
+     auto *pdev = reinterpret_cast<waydroid_hwc_composer_device_1 *>(dev);
+ 
+-    pdev->display->buffer_map.clear();
+-
+     destroy_display(pdev->display);
+ 
+     delete pdev;
+@@ -818,20 +908,8 @@
+ };
+ 
+ void subsurface_cursor_handler::clear_previous_subsurface_if_needed(waydroid_hwc_composer_device_1 *pdev) {
+-    /* If should_compose is set, remaining subsurface are cleared in post_processing.
+-     * In this case we can skip it here */
+-    if (!pdev->should_compose && !window_key.empty()) {
+-        auto window_it = pdev->display->windows.find(window_key);
+-        if (window_it == pdev->display->windows.end()) {
+-            // Window was closed this hwc_set
+-            return;
+-        }
+-
+-        assert(window_it->second->layers.size() == 2);
+-        auto &last_layer = window_it->second->layers[window_it->second->layers.size() - 1];
+-        wl_surface_attach(last_layer.surface, nullptr, 0, 0);
+-        wl_surface_commit(last_layer.surface);
+-    }
++    // All window modes now neutralize unused layers during post_processing.
++    (void)pdev;
+     window_key = {};
+ }
+ 
+--- a/hwcomposer/modes/closed.h
++++ b/hwcomposer/modes/closed.h
+@@ -28,6 +28,7 @@
+ #include "waydroid_mode.h"
+ 
+ class closed_mode : public waydroid_mode {
++    bool hidden() const override { return true; }
+     int cleanup_stale_windows(waydroid_hwc_composer_device_1* pdev,
+                               hwc_display_contents_1_t* contents) final;
+     int handle_layer(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t hwc_layer_index) final;
+--- a/hwcomposer/modes/waydroid_mode_impl.h
++++ b/hwcomposer/modes/waydroid_mode_impl.h
+@@ -26,6 +26,7 @@
+ #pragma once
+ 
+ #include "waydroid_mode.h"
++#include <cerrno>
+ 
+ template<class T>
+ class compositing_window_mode : public virtual waydroid_mode {
+@@ -62,6 +63,8 @@
+ 
+     int setup_set(waydroid_hwc_composer_device_1 *, hwc_display_contents_1_t *contents) override {
+         skipped_layers.setup_set(contents->hwLayers, contents->numHwLayers);
++        auto *target = skipped_layers.framebuffer_target_layer();
++        if (skipped_layers.has_skipped_layers() && (!target || !target->handle)) return -EINVAL;
+         return 0;
+     }
+     int handle_layer(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t i) override {
+@@ -72,7 +75,7 @@
+             }
+ 
+             hwc_layer = skipped_layers.framebuffer_target_layer();
+-            assert(hwc_layer);
++            if (!hwc_layer) return -EINVAL;
+             i = skipped_layers.framebuffer_target_index();
+         } else if (skipped_layers.first_skipped() < i && i <= skipped_layers.last_skipped()) {
+             if (hwc_layer->acquireFenceFd != -1) {
+@@ -108,8 +111,8 @@
+     }
+ 
+     int post_processing(waydroid_hwc_composer_device_1 *pdev, hwc_display_contents_1_t *contents) override {
+-        if (contents->flags & HWC_GEOMETRY_CHANGED) {
+-            neutralize_remaining_subsurfaces(pdev);
++        if ((contents->flags & HWC_GEOMETRY_CHANGED) || !contents->numHwLayers) {
++            neutralize_remaining_subsurfaces(pdev, !contents->numHwLayers);
+         }
+         return 0;
+     }
+@@ -118,10 +121,8 @@
+ class non_compositing_window_mode : public virtual waydroid_mode {
+     constexpr static size_t UNSET_VALUE = std::numeric_limits<size_t>::max();
+ 
+-    // When we should draw the framebuffer
+-    // It's at the first layer with type HWC_FRAMEBUFFER or HWC_FRAMEBUFFER_TARGET
++    bool m_cros = false;
+     size_t m_draw_framebuffer_at {UNSET_VALUE};
+-
+     hwc_layer_1 *m_framebuffer_target {};
+     size_t m_framebuffer_target_index {UNSET_VALUE};
+ 
+@@ -130,46 +131,64 @@
+     }
+ 
+   public:
+-    int prepare(hwc_layer_1 *hwc_layer, size_t) override {
+-        hwc_layer->compositionType = HWC_FRAMEBUFFER;
++    int setup_prepare(waydroid_hwc_composer_device_1 *pdev, hwc_display_contents_1_t *) override {
++        m_cros = pdev->display->gtype == GrallocType::GRALLOC_CROS;
+         return 0;
+     }
+-
+-    int setup_set(waydroid_hwc_composer_device_1 *, hwc_display_contents_1_t *contents) override {
+-        for (size_t i = 0; i < contents->numHwLayers; ++i) {
+-            auto& layer = contents->hwLayers[i];
+-            if (m_draw_framebuffer_at == UNSET_VALUE
+-                && (layer.compositionType == HWC_FRAMEBUFFER || layer.compositionType == HWC_FRAMEBUFFER_TARGET)) {
+-                m_draw_framebuffer_at = i;
+-            }
+-            if (layer.compositionType == HWC_FRAMEBUFFER_TARGET) {
+-                m_framebuffer_target = std::addressof(layer);
+-                m_framebuffer_target_index = i;
+-                break;
+-            }
++    int prepare(hwc_layer_1 *layer, size_t) override {
++        if (m_cros && layer->compositionType != HWC_BACKGROUND && is_nv15_layer(layer)) {
++            layer->compositionType = HWC_OVERLAY;
++            // Clear the video rectangle after lower client layers, before OSD.
++            layer->hints |= HWC_HINT_CLEAR_FB;
++        } else {
++            layer->compositionType = HWC_FRAMEBUFFER;
+         }
+         return 0;
+     }
+-    int handle_layer(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t i) override {
+-        /*
+-         * SurfaceFlinger did composite all layers except the cursor layer
+-         * To get the right Z-order we have to draw SurfaceFlinger's target framebuffer
+-         * at the first occurrence of a HWC_FRAMEBUFFER or HWC_FRAMEBUFFER_TARGET layer
+-         */
+-        int res = 0;
+-        if (i == m_draw_framebuffer_at) {
+-            assert(m_framebuffer_target->handle);
+-            window *window = derived()->get_window(pdev);
+-
+-            res = apply_hwc_layer_to_window(pdev, m_framebuffer_target, m_framebuffer_target_index, window);
+-        }
+-
+-        // The acquireFenceFd of HWC_FRAMEBUFFER_TARGET is closed in apply_hwc_layer_to_window
+-        if (i != m_framebuffer_target_index) {
+-            if (hwc_layer->acquireFenceFd != -1) {
+-                close(hwc_layer->acquireFenceFd);
++    int setup_set(waydroid_hwc_composer_device_1 *, hwc_display_contents_1_t *contents) override {
++        m_draw_framebuffer_at = UNSET_VALUE;
++        m_framebuffer_target = nullptr;
++        m_framebuffer_target_index = UNSET_VALUE;
++        bool video = false;
++        bool client_above = false;
++        for (size_t i = 0; i < contents->numHwLayers; ++i) {
++            auto &layer = contents->hwLayers[i];
++            if (layer.compositionType == HWC_FRAMEBUFFER_TARGET) {
++                m_framebuffer_target = &layer;
++                m_framebuffer_target_index = i;
++            } else if (layer.compositionType == HWC_FRAMEBUFFER) {
++                // If the target spans both sides of the video, CLEAR_FB makes a
++                // hole for it. Place the client target above the video for OSD.
++                if (m_draw_framebuffer_at == UNSET_VALUE || (video && !client_above))
++                    m_draw_framebuffer_at = i;
++                client_above |= video;
++            } else if (m_cros && layer.compositionType == HWC_OVERLAY && is_nv15_layer(&layer)) {
++                video = true;
+             }
+         }
+-        return res;
++        if (!video && m_draw_framebuffer_at == UNSET_VALUE && m_framebuffer_target &&
++            m_framebuffer_target->handle)
++            m_draw_framebuffer_at = m_framebuffer_target_index;
++        if (m_draw_framebuffer_at != UNSET_VALUE && (!m_framebuffer_target || !m_framebuffer_target->handle))
++            return -EINVAL;
++        return 0;
+     }
+-};
+\ No newline at end of file
++    int handle_layer(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *layer, size_t i) override {
++        if (m_cros && layer->compositionType == HWC_OVERLAY && is_nv15_layer(layer))
++            return apply_hwc_layer_to_window(pdev, layer, i, derived()->get_window(pdev));
++        if (i == m_framebuffer_target_index && i == m_draw_framebuffer_at)
++            return apply_hwc_layer_to_window(pdev, layer, i, derived()->get_window(pdev));
++        // A client layer consumes the target once. Discard unused overlay-only targets.
++        if (i == m_framebuffer_target_index && m_draw_framebuffer_at != UNSET_VALUE)
++            return 0;
++        if (layer->acquireFenceFd >= 0)
++            close(std::exchange(layer->acquireFenceFd, -1));
++        if (i != m_draw_framebuffer_at) return 0;
++        return apply_hwc_layer_to_window(pdev, m_framebuffer_target,
++                                         m_framebuffer_target_index, derived()->get_window(pdev));
++    }
++    int post_processing(waydroid_hwc_composer_device_1 *pdev, hwc_display_contents_1_t *) override {
++        neutralize_remaining_subsurfaces(pdev, true);
++        return 0;
++    }
++};
+--- a/hwcomposer/modes/waydroid_mode.cpp
++++ b/hwcomposer/modes/waydroid_mode.cpp
+@@ -32,14 +32,19 @@
+     pdev->display->ignored_apps.clear();
+ }
+ 
+-void neutralize_remaining_subsurfaces(waydroid_hwc_composer_device_1 *pdev) {
++void neutralize_remaining_subsurfaces(waydroid_hwc_composer_device_1 *pdev, bool clear_empty) {
+     auto& windows = pdev->display->windows;
+     for (const auto& [key, window] : windows) {
+-        // Nothing was rendered. Skip
+-        if (window->lastLayer == 0)
+-            continue;
++        // Preserve inactive windows, but never leave an old video pinned.
++        const bool inactive = window->lastLayer == 0;
+         // Neutralize unused surfaces
+         for (size_t l = window->lastLayer; l < window->layers.size(); ++l) {
++            auto &layer = window->layers[l];
++            if (inactive && !layer.last_was_nv15 && (!clear_empty || window->snapshot_buffer))
++                continue;
++            if (!layer.is_child) continue; // never unmap the xdg root
++            layer.last_was_nv15 = false;
++            wl_surface_set_opaque_region(layer.surface, nullptr);
+             wl_surface_attach(window->layers[l].surface, nullptr, 0, 0);
+             wl_surface_commit(window->layers[l].surface);
+         }
+@@ -60,10 +65,10 @@
+ }
+ 
+ void skipped_layers_helper::setup_set(hwc_layer_1* layers, size_t size) {
+-    if (m_framebuffer_target_index >= size) {
+-        ALOGE("layers changed between prepare and set");
+-        abort();
+-    }
++    m_framebuffer_target = nullptr;
++    if (m_framebuffer_target_index >= size ||
++        layers[m_framebuffer_target_index].compositionType != HWC_FRAMEBUFFER_TARGET)
++        return;
+     m_framebuffer_target = &layers[m_framebuffer_target_index];
+ }
+ 
+--- a/hwcomposer/modes/waydroid_mode.h
++++ b/hwcomposer/modes/waydroid_mode.h
+@@ -36,6 +36,7 @@
+ 
+ struct waydroid_mode {
+     virtual ~waydroid_mode() = default;
++    virtual bool hidden() const { return false; }
+ 
+     // Called during hwc_prepare
+     virtual int setup_prepare(waydroid_hwc_composer_device_1 *, hwc_display_contents_1_t *) { return 0; }
+@@ -51,7 +52,7 @@
+ 
+ 
+ void clear_open_windows(waydroid_hwc_composer_device_1 *pdev);
+-void neutralize_remaining_subsurfaces(waydroid_hwc_composer_device_1 *pdev);
++void neutralize_remaining_subsurfaces(waydroid_hwc_composer_device_1 *pdev, bool clear_empty = false);
+ 
+ class skipped_layers_helper {
+     constexpr static size_t UNSET_VALUE = std::numeric_limits<size_t>::max();
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -71,6 +71,7 @@
+ #include <wayland-client.h>
+ #include <wayland-android-client-protocol.h>
+ #include "linux-dmabuf-unstable-v1-client-protocol.h"
++#include "weston-direct-display-client-protocol.h"
+ #include "viewporter-client-protocol.h"
+ #include "presentation-time-client-protocol.h"
+ #include "xdg-shell-client-protocol.h"
+@@ -85,14 +86,19 @@
+ struct buffer;
+ 
+ buffer::~buffer() {
+-    wl_buffer_destroy(wl_buffer);
++    if (wl_buffer)
++        wl_buffer_destroy(wl_buffer);
++    if (release_fence_fd >= 0)
++        close(release_fence_fd);
++    if (release_timeline_fd >= 0)
++        close(release_timeline_fd); // Never signal success on eviction or disconnect.
+     if (isShm)
+         munmap(shm_data, size);
+ }
+ 
+ // Call me from egl_worker_thread only!
+ void snapshot_inactive_app_window(struct display *display, struct window *window) {
+-    if (!window->layers[0].surface || !window->last_layer_buffer
++    if (window->layers.empty() || !window->layers[0].surface || !window->last_layer_buffer
+         || window->last_layer_buffer->isShm || window->snapshot_buffer) {
+         // Need a surface to draw and a non-SHM buffer to make snapshot from
+         return;
+@@ -568,11 +574,8 @@
+         wl_surface_commit(window->surface);
+         return window;
+     } else if (!use_subsurfaces) {
+-        /* If we do not use subsurfaces for compositing create at least one for the window content
+-         * This surface should be desync so that we don't need to send commits for the background surface.
+-         * Since the surface's position will always be (0,0) committing the parent surface is not required then*/
++        // hwc_set commits the parent after all children, including the OSD.
+         window->create_new_layer();
+-        wl_subsurface_set_desync(window->layers[0].subsurface);
+     }
+ 
+     uint32_t *buf = (uint32_t*)shm_data;
+@@ -596,7 +599,8 @@
+     if (surface)
+         wl_surface_destroy(surface);
+ }
+-surface_context::surface_context(surface_context&& other) : surface(other.surface), viewport(other.viewport) {
++surface_context::surface_context(surface_context&& other) : surface(other.surface), viewport(other.viewport),
++        last_was_nv15(other.last_was_nv15), is_child(other.is_child) {
+     other.surface = nullptr;
+     other.viewport = nullptr;
+ }
+@@ -608,6 +612,8 @@
+ 
+     surface = rhs.surface;
+     viewport = rhs.viewport;
++    last_was_nv15 = rhs.last_was_nv15;
++    is_child = rhs.is_child;
+ 
+     rhs.surface = nullptr;
+     rhs.viewport = nullptr;
+@@ -615,7 +621,9 @@
+     return *this;
+ }
+ 
+-window::layer::layer(wl_surface *surface, wp_viewport *viewport, wl_subsurface *subsurface) : surface_context(surface, viewport), subsurface(subsurface) {}
++window::layer::layer(wl_surface *surface, wp_viewport *viewport, wl_subsurface *subsurface) : surface_context(surface, viewport), subsurface(subsurface) {
++    is_child = subsurface != nullptr;
++}
+ window::layer::~layer() {
+     if (subsurface)
+         wl_subsurface_destroy(subsurface);
+@@ -1891,6 +1899,11 @@
+         d->dmabuf = (struct zwp_linux_dmabuf_v1*)wl_registry_bind(registry, id,
+                 &zwp_linux_dmabuf_v1_interface, 3);
+         zwp_linux_dmabuf_v1_add_listener(d->dmabuf, &dmabuf_listener, d);
++    } else if (strcmp(interface, "d3588_nv15_scanout_v1") == 0) {
++        d->nv15_global.store(id);
++    } else if (strcmp(interface, "weston_direct_display_v1") == 0) {
++        d->direct_display = (struct weston_direct_display_v1 *)wl_registry_bind(registry, id,
++                &weston_direct_display_v1_interface, 1);
+     } else if (strcmp(interface, "zwp_tablet_manager_v2") == 0) {
+         d->tablet_manager = (struct zwp_tablet_manager_v2 *)wl_registry_bind(registry, id,
+                 &zwp_tablet_manager_v2_interface, 1);
+@@ -1922,8 +1935,9 @@
+ }
+ 
+ static void
+-registry_handle_global_remove(void *, struct wl_registry *, uint32_t)
+-{
++registry_handle_global_remove(void *data, struct wl_registry *, uint32_t id)
++{
++    static_cast<struct display *>(data)->nv15_global.compare_exchange_strong(id, 0);
+ }
+ 
+ static const struct wl_registry_listener registry_listener = {
+@@ -2063,6 +2077,13 @@
+ {
+     pthread_kill(display->wayland_thread, SIGTERM);
+     pthread_join(display->wayland_thread, nullptr);
++    display->windows.clear();
++    display->cursor_handler.reset();
++    display->buffer_map.clear();
++    display->nv15_ready.reset();
++    display->nv15_inflight.clear();
++    if (display->direct_display)
++        weston_direct_display_v1_destroy(display->direct_display);
+ 
+     if (display->wm_base)
+         xdg_wm_base_destroy(display->wm_base);
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -58,6 +58,9 @@
+ #include <EGL/eglext.h>
+ 
+ #include <functional>
++#include <memory>
++#include <mutex>
++#include <atomic>
+ #include <unordered_map>
+ #include <unordered_set>
+ 
+@@ -102,34 +105,43 @@
+ 
+ struct waydroid_hwc_composer_device_1;
+ 
++bool is_nv15_layer(const hwc_layer_1 *layer);
++
+ struct buffer_metadata {
+     uint32_t height;
+     uint32_t width;
+     uint32_t pixel_stride;
+     uint32_t format;
++    uint32_t id = 0;
+ };
+ constexpr bool operator==(const buffer_metadata &lhs, const buffer_metadata &rhs) {
+     return lhs.height == rhs.height
+            && lhs.width == rhs.width
+            && lhs.pixel_stride == rhs.pixel_stride
+-           && lhs.format == rhs.format;
++           && lhs.format == rhs.format
++           && lhs.id == rhs.id;
+ }
+ constexpr bool operator!=(const buffer_metadata &lhs, const buffer_metadata &rhs) {
+     return lhs.height != rhs.height
+            || lhs.width != rhs.width
+            || lhs.pixel_stride != rhs.pixel_stride
+-           || lhs.format != rhs.format;
++           || lhs.format != rhs.format
++           || lhs.id != rhs.id;
+ }
+ 
+ struct buffer {
+-    struct wl_buffer *wl_buffer;
++    struct wl_buffer *wl_buffer = nullptr;
+ 
+     buffer_handle_t handle;
+     buffer_metadata metadata;
+ 
+-    bool isShm;
+-    void *shm_data;
+-    int size;
++    bool isShm = false;
++    void *shm_data = nullptr;
++    int size = 0;
++
++    // A single-use NV15 proxy owns both fds until the fence is handed to SF.
++    int release_timeline_fd = -1;
++    int release_fence_fd = -1;
+ 
+     ~buffer();
+ };
+@@ -150,6 +162,8 @@
+ struct surface_context {
+     struct wl_surface *surface;
+     struct wp_viewport *viewport;
++    bool last_was_nv15 = false;
++    bool is_child = false;
+ 
+     surface_context() = default;
+     surface_context(wl_surface *surface, wp_viewport *viewport);
+@@ -317,6 +331,12 @@
+     struct wp_viewporter *viewporter;
+     struct android_wlegl *android_wlegl;
+     struct zwp_linux_dmabuf_v1 *dmabuf;
++    struct weston_direct_display_v1 *direct_display = nullptr;
++    std::atomic<uint32_t> nv15_global{0};
++    std::mutex nv15_mutex;
++    std::unordered_map<struct wl_buffer *, std::unique_ptr<buffer>> nv15_inflight;
++    // Accessed exclusively by the set thread before commit.
++    std::unique_ptr<buffer> nv15_ready;
+     struct xdg_wm_base *wm_base;
+     struct zwp_tablet_manager_v2* tablet_manager;
+     struct zwp_tablet_seat_v2 *tablet_seat;
