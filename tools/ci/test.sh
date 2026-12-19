@@ -9,6 +9,7 @@ for f in tools/linux/*.sh tools/android/*.sh userpatches/extensions/*/*.sh userp
 sh -n userpatches/extensions/d3588-graphics/d3588-weston
 bash tools/ci/test-bsp.sh
 bash tools/ci/test-kernel.sh
+bash tools/ci/test-bluetooth.sh
 bash tools/ci/test-linux.sh
 bash tools/ci/test-graphics.sh
 sha256sum -c dts/STABLE.sha256

@@ -21,7 +21,13 @@ for pkg in "${mesa[@]}"; do
     targets+=("$pkg/trixie-backports")
 done
 apt-get -y --no-install-recommends --no-remove -o Acquire::Retries=3 install \
-    weston mesa-utils vulkan-tools libgles2 "${targets[@]}"
+    weston mesa-utils vulkan-tools libgles2 bluez rfkill "${targets[@]}"
+
+# 两版共用 AIC8800 UART 蓝牙，板级服务依赖 BlueZ 和 rfkill。
+test -f /usr/lib/systemd/system/bluetooth.service
+for cmd in hciattach bluetoothctl rfkill; do
+    command -v "$cmd" >/dev/null || { echo "Missing Bluetooth tool: $cmd" >&2; exit 1; }
+done
 
 # 以 Gallium 为版本基准，拒绝过旧或不同版本混装的 Mesa 组件。
 version=$(dpkg-query -W -f='${Version}' mesa-libgallium)

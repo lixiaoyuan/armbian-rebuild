@@ -1,6 +1,6 @@
 # 按症状排查
 
-[返回首页](../README.md) · [电视启停与导入](WAYDROID.md) · [基础硬件检查](HARDWARE.md)
+[返回首页](../README.md) · [电视启停与导入](WAYDROID.md) · [基础硬件检查](HARDWARE.md) · [蓝牙已连但无输入、确认键无响应](BLUETOOTH.md)
 
 ## 卡死、SSH 失联或刚重新上电
 

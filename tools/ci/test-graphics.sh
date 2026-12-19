@@ -40,6 +40,22 @@ sink() { awk -v port="$1" -f userpatches/extensions/d3588-atv/hdmi-sink.awk; }
 if head -n4 "$t/sinks" | sink 1; then exit 1; fi
 printf 'D3588 graphics selection OK\n'
 
+# Both editions need BlueZ and rfkill for the board's AIC8800 service.
+# Stop at the install call, before any target filesystem checks.
+(
+    dpkg() { echo arm64; }
+    apt-cache() { echo 'trixie-backports/main'; }
+    apt-get() {
+        [[ $* == *' install '* ]] || return 0
+        printf '%s\n' "$@" > "$t/packages"
+        exit 0
+    }
+    source "$src/install-graphics.sh"
+)
+for pkg in bluez rfkill; do
+    grep -Fxq "$pkg" "$t/packages" || { echo "Missing shared package: $pkg" >&2; exit 1; }
+done
+
 # Stage both hooks without running apt or accessing the host's rootfs.
 SDCARD=$t/root
 BOARD=orangepi5-plus

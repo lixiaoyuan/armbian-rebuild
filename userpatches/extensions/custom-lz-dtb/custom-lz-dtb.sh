@@ -176,3 +176,18 @@ function post_install_kernel_debs__zzz_patch_aic8800_sdio_clock() {
 	done
 	display_alert 'Rebuilt AIC8800 SDIO at 25 MHz / phase 0' "$release" info
 }
+
+# Run after the vendor DKMS install. Only the SDIO U03 Bluetooth pair changes.
+function post_install_kernel_debs__zzzz_d3588_bluetooth() {
+	local src="${EXTENSION_DIR:?}/bluetooth" root="${SDCARD:?}" name
+	local fw="$root/usr/lib/firmware/aic8800_fw/SDIO/aic8800"
+	[[ -n ${root//\//} && -d $fw ]] || exit_with_error 'Missing D3588 SDIO firmware directory' "$fw"
+	(cd "$src" && sha256sum -c SHA256SUMS) || exit_with_error 'Invalid D3588 Bluetooth patch pair'
+	for name in fw_patch_u03.bin fw_patch_table_u03.bin; do
+		[[ -s $fw/$name ]] || exit_with_error 'Missing vendor U03 firmware' "$name"
+	done
+	install -m0644 "$src/fw_patch_u03.bin" "$src/fw_patch_table_u03.bin" "$fw/" || exit_with_error 'Cannot install U03 patches'
+	(cd "$fw" && sha256sum -c "$src/SHA256SUMS") || exit_with_error 'Installed U03 patch mismatch'
+	install -Dm0644 "$src/90-d3588-cmcc.hwdb" "$root/etc/udev/hwdb.d/90-d3588-cmcc.hwdb" || exit_with_error 'Cannot install CMCC key mapping'
+	chroot_sdcard systemd-hwdb update || exit_with_error 'Cannot update D3588 hardware database'
+}
