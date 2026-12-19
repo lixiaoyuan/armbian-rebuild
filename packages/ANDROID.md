@@ -1,52 +1,74 @@
 # Android 16 vendor 组件
 
-在 Linux x86_64 编译虚拟机的 `packages/` 目录运行。需要 Python 3、GNU Make、Git、CMake、Ninja、Google NDK r27c 和已能完成 `lunch` 的 Waydroid Android TV 16 源码树。产品必须同时支持 arm64 与 32 位 ARM。请使用专用工作树，图形构建会在其中应用并保留补丁。
+在 Linux x86_64 构建机的 `packages/` 目录运行，**不需要完整 AOSP 源码树**。默认使用独立 NDK 交叉编译，所有源码、镜像和工具链均有固定版本及 SHA-256 校验。
 
-## 配置
+## 主机依赖
 
-在 `config.local.mk` 中按虚拟机实际位置填写，建议使用绝对路径。`ANDROID_LUNCH` 填写该树实际可用的完整产品组合。下面的路径与产品名均为占位示例。
-
-```make
-ANDROID_NDK_HOME := /opt/android-ndk-r27c
-ANDROID_TOP := /work/waydroid
-ANDROID_LUNCH := your-product-release-userdebug
-C2_CXX := /work/toolchain/bin/clang++
-C2_FLAGS := /work/codec2/android16-arm64.rsp
-# MINIGBM_SRC := $(ANDROID_TOP)/external/minigbm
-# WAYDROID_HWC_SRC := $(ANDROID_TOP)/hardware/waydroid
-# MPP_SRC := $(CURDIR)/downloads/mpp
-# ANDROID_BUILD_SCRIPT := /work/codec2/build-service.sh
-```
+Debian/Ubuntu 示例：
 
 ```sh
-make doctor-android
-make download-android
-make android JOBS=8
+sudo apt-get install build-essential python3 make git curl unzip tar e2fsprogs \
+  cmake ninja-build meson pkg-config bison libexpat1-dev docker.io
 ```
 
-`doctor-android` 检查命令及路径是否存在，不能验证平台 ABI、编译参数或产品组合。`download-android` 只缓存 [Rockchip MPP](https://github.com/rockchip-linux/mpp/tree/9b56348cc61393c84662e6d6dd78feae67773a36)，复用时要求 HEAD 为 `9b56348cc61393c84662e6d6dd78feae67773a36`。已有检出不会自动重置。Android 平台、NDK 和图形源码由虚拟机提供。
+- `e2fsprogs` 提供 `debugfs`，用于只读提取已校验 Android 镜像中的平台库，无需 root 挂载。
+- `docker` 仅用于 Weston；如本机为 Debian 13 arm64 可改用 `WESTON_BUILDER=native`。
+- 无需创建 `config.local.mk`。需要限制并发、复用已有 NDK 或本地镜像时，参考 [config.local.mk.example](config.local.mk.example)。
 
-## 分项编译
-
-| 命令 | 输入与输出 |
-| --- | --- |
-| `make mpp` | 用 NDK `arm64-v8a`、API 34 和 CMake/Ninja 构建 `mpi_dec_test` 及其依赖，将生成的 `libmpp.so` 与同一 NDK 的 `libc++_shared.so` 放入 `lib64/`。 |
-| `make c2-rkmpp` | 依赖 `mpp`。编译 `lib64/libcodec2_rkmpp.so` 及 `bin/hw/android.hardware.media.c2-rkmpp-service`，安装本仓库的 init、VINTF 和媒体 XML 配置，共五项。 |
-| `make minigbm` | 在 [WayDroid-ATV/android_external_minigbm](https://github.com/WayDroid-ATV/android_external_minigbm/tree/lineage-23.2) 的 `lineage-23.2` 源码根目录应用 [NV15 补丁](minigbm/patches/minigbm-nv15.patch)，运行 `m libminigbm_gralloc_gbm_mesa`，收集 `lib/` 和 `lib64/` 两个版本。 |
-| `make waydroid-hwc` | 在 [waydroid/android_hardware_waydroid](https://github.com/waydroid/android_hardware_waydroid/tree/ce61fbc895d1) 的 `ce61fbc895d1` 源码根目录应用 [HWC 补丁](waydroid-hwc/patches/waydroid-hwc-nv15.patch)，运行 `m hwcomposer.waydroid`，收集 `lib64/hw/hwcomposer.waydroid.so`。 |
-
-两个图形目录须分别是 `ANDROID_TOP` 下产品实际使用的 Git 仓库根目录。脚本先检查补丁是否已经完整应用，遇到旧补丁或冲突会停止，需自行处理工作树。两个 Soong 构建会串行运行。若产品输出目录或模块名不同，请先核对当前产品与上述源码版本。
-
-## Codec2 平台参数
-
-默认入口使用 [android.py](mk/android.py) 的 `build_codec2`。`C2_FLAGS` 是由 Clang 读取的响应文件，工作目录是 [c2-rkmpp](c2-rkmpp/)。请从匹配的 Android 16 arm64 vendor 编译环境提取目标三元组、sysroot、平台宏、系统头文件与生成头文件目录、平台库搜索目录及 libc++ 运行时选项。只提供 NDK 无法解析 `SimpleC2Component.h`、`C2AllocatorGralloc.h` 等平台私有头。请勿在响应文件写入 `-c`、源文件、`-o` 或其他构建的对象文件。内置命令负责指定 MPP 头、项目源码、共享库依赖和输出位置。
-
-若已有专用 VM 编译脚本，可配置可执行文件 `ANDROID_BUILD_SCRIPT` 替代 `C2_CXX` 和 `C2_FLAGS`。调用约定如下。
+## 一键构建
 
 ```sh
-"$ANDROID_BUILD_SCRIPT" c2-rkmpp "$C2_SOURCE" "$MPP_SRC" "$VENDOR" "$STAGE"
+cd /path/to/armbian-rebuild
+make -C packages release
 ```
 
-第 2 至第 5 个参数均为绝对路径。脚本需使用第 2 个参数内的 `Component.cpp`、`Copy.cpp`、`Decoder.cpp` 构建组件库，使用 `Service.cpp`、`Store.cpp` 构建服务。MPP 头位于第 3 个参数下的 `inc/`，新编译的库位于第 4 个参数下的 `lib64/libmpp.so`。脚本须在本次新建的第 5 个目录内写入 `lib64/libcodec2_rkmpp.so` 和 `bin/hw/android.hardware.media.c2-rkmpp-service`，失败时返回非零。配置文件由外层安装。
+首次执行会自动下载并校验所需输入到 `packages/downloads/`，在 `packages/build/` 编译，最后打包、校验并部署到 `userpatches/extensions/`。无需预先准备任何目录，也不读取旧编译产物。
 
-`make android` 汇总十项文件至 `dist/android/vendor/`。每个目标先检查自身输出完整性与 ARM ELF 架构，再写入该目录。更换平台或工具链后先清理旧构建目录。构建过程不读取镜像中的旧覆盖包。[Service.cpp](c2-rkmpp/Service.cpp) 依赖 Android 16 的 HIDL 1.2 对象布局，编译成功后仍需在目标系统验证服务注册和解码，参见 [NV15 验收说明](../docs/P4-NATIVE-10BIT-NV15.md)。
+也可分步执行：
+
+```sh
+make -C packages download    # 仅下载并校验全部输入
+make -C packages doctor      # 检查主机工具与可选路径
+make -C packages android     # MPP、Codec2、minigbm 32/64、Waydroid HWC
+make -C packages linux       # Weston
+make -C packages pack verify # 生成并校验发布包
+make -C packages deploy      # 替换扩展目录中的发布包
+```
+
+## 固定输入
+
+| 组件 | 来源与版本 |
+|---|---|
+| MPP | Rockchip MPP `9b56348cc61393c84662e6d6dd78feae67773a36`，`make mpp` 使用 NDK arm64 API 34 |
+| Android NDK | Google NDK r27c，默认缓存于 `downloads/android-ndk-r27c` |
+| Android 16 平台库与头文件 | `userpatches/extensions/rkx-atv/manifest.json` 指定的固定 vendor/system 镜像（提取）；仓库 `mk/aosp/` 内的精简 AOSP 头文件快照与 `mk/include/` 兼容声明 |
+| Codec2 | 本仓库 `c2-rkmpp/`；编译参数根据 NDK、下载头文件和平台 ABI 自动生成 |
+| minigbm | Waydroid `lineage-23.2` 固定提交，应用 `minigbm/patches/`，交叉编译 ARM64 与 ARM32 |
+| Waydroid HWC | Waydroid `ce61fbc895d1` 固定提交，应用 `waydroid-hwc/patches/` |
+| 图形静态依赖 | libffi 3.4.4、libdrm 2.4.114、libxkbcommon 1.5.0、Wayland 1.23.0、wayland-protocols 1.31，由主机工具交叉编译 |
+| Weston | `weston_14.0.2.orig.tar.xz`，应用 `weston-nv15/patches/`，在容器中构建 |
+
+`packages/mk/include/` 与 `packages/mk/aosp/` 仅保存编译所需的固定头文件与少量平台私有 ABI 兼容声明（如 Waydroid HIDL、Android 生成类）；平台动态库从校验镜像只读提取，不依赖构建机上残留的手工环境。
+
+## `config.local.mk` 可选项
+
+不创建该文件即可构建。常用覆盖项：
+
+```makefile
+JOBS := 8
+# ANDROID_NDK_HOME := /opt/android-ndk-r27c
+# ANDROID_VENDOR_ZIP := /path/to/vendor.zip
+# ANDROID_SYSTEM_ZIP := /path/to/system.zip
+# C2_CXX := /path/to/clang++
+# C2_FLAGS := /path/to/android16-arm64.rsp
+# ANDROID_BUILD_SCRIPT := /path/to/build-service.sh
+```
+
+若已有完整 Android 16 源码树，可显式设置 `ANDROID_BUILDER := soong` 并配置 `ANDROID_TOP`、`ANDROID_LUNCH`、`MINIGBM_SRC`、`WAYDROID_HWC_SRC`、`C2_CXX`、`C2_FLAGS`，沿用旧 Soong 路径；默认独立构建不受影响。
+
+## 维护与缓存
+
+- `make clean` 删除 `build/` 和 `dist/`，保留 `downloads/`。
+- `make distclean` 同时删除下载缓存；之后可完全离线重建的条件是已准备对应缓存或本地镜像。
+- 缓存文件校验失败会直接报错，不会静默使用损坏文件；删除报错中的缓存即可重新下载。
+- 更换平台或工具链后先执行 `make clean`。构建成功只验证 ELF 架构、依赖和打包，不替代目标设备的注册与解码验收；参见 [NV15 验收说明](../docs/P4-NATIVE-10BIT-NV15.md)。

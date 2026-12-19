@@ -81,6 +81,7 @@ install -m755 /usr/bin/modetest "$prefix/bin/"
 rm -rf "$prefix/include" "$lib/pkgconfig" "$prefix/share/pkgconfig"
 # Remove linker-only aliases, retaining runtime SONAME links.
 find "$lib" -maxdepth 1 -type l -name '*.so' -delete
+find "$lib/weston" -maxdepth 1 -type l -name 'libexec_weston.so' -delete
 for module in libweston-14.so.0 libweston-14/drm-backend.so libweston-14/gl-renderer.so weston/kiosk-shell.so; do
     test -s "$lib/$module"
 done

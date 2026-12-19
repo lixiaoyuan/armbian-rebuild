@@ -1,0 +1,24 @@
+# 可选的本机覆盖；未创建此文件时使用独立交叉编译默认值。
+JOBS := 8
+WESTON_BUILDER := docker
+
+# 复用已安装的 NDK r27c（默认下载到 packages/downloads/android-ndk-r27c）：
+# ANDROID_NDK_HOME := /opt/android-ndk-r27c
+# 使用本地镜像（默认读取 manifest 的下载地址并校验 SHA-256）：
+# ANDROID_VENDOR_ZIP := /path/to/lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip
+# ANDROID_SYSTEM_ZIP := /path/to/lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip
+# 自定义 Codec2 编译器或响应文件（默认由 NDK 与已校验输入生成）：
+# C2_CXX := /path/to/clang++
+# C2_FLAGS := /path/to/android16-arm64.rsp
+# ANDROID_BUILD_SCRIPT := /path/to/build-service.sh
+
+# 使用完整 Android 源码树与 Soong（旧方式，需配置以下变量）：
+# ANDROID_BUILDER := soong
+# ANDROID_TOP := /work/waydroid
+# ANDROID_LUNCH := your-product-release-userdebug
+# MINIGBM_SRC := $(ANDROID_TOP)/external/minigbm
+# WAYDROID_HWC_SRC := $(ANDROID_TOP)/hardware/waydroid
+
+# 仅 Weston 容器构建需要：
+# WESTON_BUILDER := docker
+# WESTON_BUILDER := native

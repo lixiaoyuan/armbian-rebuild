@@ -31,6 +31,7 @@ release release-linux release-android:
 
 test:
 	$(PYTHON) scripts/test_release.py
+	$(PYTHON) scripts/test_android.py
 
 clean:
 	rm -rf -- build dist

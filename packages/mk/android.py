@@ -1,15 +1,20 @@
-"""Build the Android vendor overlay components on the Linux build host."""
+"""Build Android vendor components from pinned inputs, or an AOSP tree."""
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+MK = Path(__file__).resolve().parent
+ROOT = MK.parent
 BUILD = ROOT / 'build/android'
 VENDOR = ROOT / 'dist/android/vendor'
 C2 = ROOT / 'c2-rkmpp'
+DOWNLOADS = ROOT / 'downloads'
+SDK = BUILD / 'sdk'
 SERVICE = 'android.hardware.media.c2-rkmpp-service'
 MPP_REV = '9b56348cc61393c84662e6d6dd78feae67773a36'
 OUTPUTS = {
@@ -24,36 +29,19 @@ GRAPHICS = {'minigbm': ('MINIGBM_SRC', 'libminigbm_gralloc_gbm_mesa'),
             'waydroid-hwc': ('WAYDROID_HWC_SRC', 'hwcomposer.waydroid')}
 
 
-def path(key):
-    return Path(os.environ[key]).expanduser().resolve()
+def path(key, default=None):
+    value = os.getenv(key) or default
+    if not value:
+        raise SystemExit(f'{key} is required')
+    return Path(value).expanduser().resolve()
 
 
-def check_env(targets):
-    errors = []
-    tools = {'git'}
-    required = {}
-    if 'mpp' in targets:
-        tools.update(('cmake', 'ninja'))
-        required.update(ANDROID_NDK_HOME='build/cmake/android.toolchain.cmake', MPP_SRC=None)
-    if 'c2-rkmpp' in targets:
-        if os.getenv('ANDROID_BUILD_SCRIPT'):
-            required['ANDROID_BUILD_SCRIPT'] = ''
-        else:
-            required.update(C2_CXX='', C2_FLAGS='')
-    for target in GRAPHICS.keys() & set(targets):
-        tools.add('bash')
-        required.update(ANDROID_TOP='build/envsetup.sh', ANDROID_LUNCH=None)
-        required[GRAPHICS[target][0]] = '.'
-    for key, part in required.items():
-        if not os.getenv(key):
-            errors.append(f'{key} is required')
-        elif part is not None and not (path(key) / part).exists():
-            errors.append(f'{key}: missing {path(key) / part}')
-        elif key in ('ANDROID_BUILD_SCRIPT', 'C2_CXX') and not (path(key).is_file() and os.access(path(key), os.X_OK)):
-            errors.append(f'{key} must be executable')
-    errors.extend(f'missing {tool}' for tool in sorted(tools) if not shutil.which(tool))
-    if errors:
-        raise SystemExit('\n'.join(errors + ['See packages/ANDROID.md']))
+def legacy():
+    return os.getenv('ANDROID_BUILDER', 'standalone') == 'soong'
+
+
+def jobs():
+    return int(os.getenv('JOBS', '4'))
 
 
 def check_elf(file, bits):
@@ -65,9 +53,70 @@ def check_elf(file, bits):
         raise SystemExit(f'Expected ARM{bits} ELF: {file}')
 
 
+def standalone_tools(targets):
+    tools = {'git', 'curl', 'unzip', 'tar', 'make', 'cc'}
+    if 'c2-rkmpp' in targets or GRAPHICS.keys() & set(targets) or 'download-android' in targets:
+        tools.add('debugfs')
+    if 'minigbm' in targets or 'waydroid-hwc' in targets or 'doctor-android' in targets:
+        tools.update(('pkg-config', 'meson', 'ninja', 'bison'))
+    if 'mpp' in targets or 'c2-rkmpp' in targets or 'doctor-android' in targets:
+        tools.add('cmake')
+    return tools
+
+
+def check_env(targets):
+    errors = []
+    tools = {'git'}
+    required = {}
+    standalone = not legacy()
+    if standalone:
+        tools.update(standalone_tools(set(targets)))
+        builder_script = os.getenv('ANDROID_BUILD_SCRIPT')
+        if builder_script:
+            required['ANDROID_BUILD_SCRIPT'] = ''
+        default_ndk = (DOWNLOADS / 'android-ndk-r27c').resolve()
+        if os.getenv('ANDROID_NDK_HOME'):
+            ndk = path('ANDROID_NDK_HOME')
+            if ndk != default_ndk or (ndk / 'build/cmake/android.toolchain.cmake').exists():
+                required['ANDROID_NDK_HOME'] = 'build/cmake/android.toolchain.cmake'
+        for key in ('C2_CXX', 'C2_FLAGS'):
+            if os.getenv(key):
+                required[key] = ''
+        for key, part in required.items():
+            if part is not None and not (path(key) / part).exists():
+                errors.append(f'{key}: missing {path(key) / part}')
+            elif key in ('ANDROID_BUILD_SCRIPT', 'C2_CXX') and not (path(key).is_file() and os.access(path(key), os.X_OK)):
+                errors.append(f'{key} must be executable')
+    else:
+        if 'mpp' in targets:
+            tools.update(('cmake', 'ninja'))
+            required.update(ANDROID_NDK_HOME='build/cmake/android.toolchain.cmake', MPP_SRC=None)
+        if 'c2-rkmpp' in targets:
+            if os.getenv('ANDROID_BUILD_SCRIPT'):
+                required['ANDROID_BUILD_SCRIPT'] = ''
+            else:
+                required.update(C2_CXX='', C2_FLAGS='')
+        for target in GRAPHICS.keys() & set(targets):
+            tools.add('bash')
+            required.update(ANDROID_TOP='build/envsetup.sh', ANDROID_LUNCH=None)
+            required[GRAPHICS[target][0]] = '.'
+        for key, part in required.items():
+            if not os.getenv(key):
+                errors.append(f'{key} is required')
+            elif part is not None and not (path(key) / part).exists():
+                errors.append(f'{key}: missing {path(key) / part}')
+            elif key in ('ANDROID_BUILD_SCRIPT', 'C2_CXX') and not (path(key).is_file() and os.access(path(key), os.X_OK)):
+                errors.append(f'{key} must be executable')
+    errors.extend(f'missing {tool}' for tool in sorted(tools)
+                  if not (tool == 'debugfs' and Path('/usr/sbin/debugfs').is_file()) and not shutil.which(tool))
+    if errors:
+        raise SystemExit('\n'.join(errors + ['See packages/ANDROID.md']))
+
+
 def download_mpp():
-    src = path('MPP_SRC')
+    src = path('MPP_SRC', str(DOWNLOADS / 'mpp'))
     if not src.exists():
+        src.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(['git', 'clone', 'https://github.com/rockchip-linux/mpp.git', src], check=True)
         subprocess.run(['git', 'checkout', '--detach', MPP_REV], cwd=src, check=True)
     rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=src, text=True).strip()
@@ -76,8 +125,26 @@ def download_mpp():
     print(f'MPP {rev} in {src}')
 
 
+def download_standalone(targets):
+    sys.path.insert(0, str(MK))
+    import graphics_deps
+    import headers
+    import standalone
+    standalone.ensure_ndk(path('ANDROID_NDK_HOME', str(DOWNLOADS / 'android-ndk-r27c')))
+    if 'c2-rkmpp' in targets or 'mpp' in targets or 'doctor-android' in targets or 'download-android' in targets:
+        if not os.getenv('ANDROID_BUILD_SCRIPT') or legacy():
+            download_mpp()
+    if 'c2-rkmpp' in targets or GRAPHICS.keys() & set(targets) or 'download-android' in targets or 'doctor-android' in targets:
+        headers.download(DOWNLOADS)
+        standalone.image_zip('vendor')
+        if GRAPHICS.keys() & set(targets) or 'download-android' in targets or 'doctor-android' in targets:
+            standalone.image_zip('system')
+    if GRAPHICS.keys() & set(targets) or 'download-android' in targets or 'doctor-android' in targets:
+        graphics_deps.download(DOWNLOADS)
+
+
 def build_mpp(stage):
-    src = path('MPP_SRC')
+    src = path('MPP_SRC', str(DOWNLOADS / 'mpp'))
     ndk = path('ANDROID_NDK_HOME')
     out = BUILD / 'mpp'
     subprocess.run(['cmake', '-S', src, '-B', out, '-G', 'Ninja',
@@ -85,7 +152,7 @@ def build_mpp(stage):
                     '-DCMAKE_POLICY_VERSION_MINIMUM=3.5', '-DANDROID_ABI=arm64-v8a',
                     '-DANDROID_PLATFORM=android-34', '-DANDROID_STL=system', '-DCMAKE_BUILD_TYPE=Release',
                     '-DMPP_PROJECT_NAME=mpp', '-DVPU_PROJECT_NAME=vpu', '-DBUILD_TEST=ON'], check=True)
-    subprocess.run(['cmake', '--build', out, '--target', 'mpi_dec_test', '--parallel', os.environ['JOBS']], check=True)
+    subprocess.run(['cmake', '--build', out, '--target', 'mpi_dec_test', '--parallel', str(jobs())], check=True)
     libs = list(out.rglob('libmpp.so'))
     if len(libs) != 1:
         raise SystemExit(f'Expected one libmpp.so in {out}, found {libs}')
@@ -98,7 +165,21 @@ def build_codec2(stage):
     if os.getenv('ANDROID_BUILD_SCRIPT'):
         subprocess.run([path('ANDROID_BUILD_SCRIPT'), 'c2-rkmpp', C2, path('MPP_SRC'), VENDOR, stage], check=True)
         return
-    common = [path('C2_CXX'), '-I', path('MPP_SRC') / 'inc', '@' + str(path('C2_FLAGS')),
+    ndk = path('ANDROID_NDK_HOME')
+    if legacy():
+        cxx, flags = path('C2_CXX'), path('C2_FLAGS')
+    else:
+        sys.path.insert(0, str(MK))
+        import headers
+        import standalone
+        BUILD.mkdir(parents=True, exist_ok=True)
+        with (BUILD / 'deps.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            headers.prepare(DOWNLOADS, SDK)
+            standalone.platform_libs(SDK, graphics=False)
+        cxx = path('C2_CXX') if os.getenv('C2_CXX') else ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/clang++'
+        flags = path('C2_FLAGS') if os.getenv('C2_FLAGS') else standalone.codec_flags(SDK)
+    common = [cxx, '-I', path('MPP_SRC') / 'inc', '@' + str(flags),
               '-std=c++17', '-O2', '-fPIC', '-Wl,--no-undefined']
     libs = ['-lcodec2', '-lcodec2_vndk', '-lutils', '-llog']
     subprocess.run([*common, '-shared', '-Wl,-soname,libcodec2_rkmpp.so',
@@ -111,7 +192,21 @@ def build_codec2(stage):
 
 
 def build_graphics(target, stage):
-    import fcntl
+    ndk = path('ANDROID_NDK_HOME')
+    if not legacy():
+        sys.path.insert(0, str(MK))
+        import graphics
+        import graphics_deps
+        import headers
+        import standalone
+        BUILD.mkdir(parents=True, exist_ok=True)
+        with (BUILD / 'deps.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            mini, hwc = graphics_deps.prepare(DOWNLOADS, BUILD, ndk, SDK, str(jobs()))
+            headers.prepare(DOWNLOADS, SDK)
+            standalone.platform_libs(SDK, graphics=True)
+        graphics.build(target, mini if target == 'minigbm' else hwc, stage, ndk, SDK, jobs())
+        return
     key, module = GRAPHICS[target]
     src = path(key)
     top = path('ANDROID_TOP')
@@ -143,6 +238,13 @@ for file in "$@"; do cp "$product/vendor/$file" "$stage/$file"; done
 
 def build(target):
     BUILD.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault('MPP_SRC', str(DOWNLOADS / 'mpp'))
+    if not legacy():
+        sys.path.insert(0, str(MK))
+        import standalone
+        standalone.ensure_ndk(path('ANDROID_NDK_HOME', str(DOWNLOADS / 'android-ndk-r27c')))
+        if target in ('mpp', 'c2-rkmpp'):
+            download_mpp()
     with tempfile.TemporaryDirectory(dir=BUILD) as folder:
         stage = Path(folder)
         for rel in OUTPUTS[target]:
@@ -173,13 +275,17 @@ if __name__ == '__main__':
     parser.add_argument('target', choices=[*OUTPUTS, 'doctor-android', 'download-android'])
     name = parser.parse_args().target
     try:
+        check_env(OUTPUTS if name in ('download-android', 'doctor-android') else [name])
         if name == 'download-android':
-            download_mpp()
+            if legacy():
+                check_env(['mpp'])
+                download_mpp()
+            else:
+                download_standalone(set(OUTPUTS))
+            print('Android inputs downloaded and verified')
         elif name == 'doctor-android':
-            check_env(OUTPUTS)
-            print('Android build tools and paths found')
+            print('Android build tools found; downloads are prepared automatically by make')
         else:
-            check_env([name])
             build(name)
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error
