@@ -1,12 +1,14 @@
 import runpy
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'packages/scripts'))
 from release import process, BUNDLES, WESTON
 
-ROOT = Path(__file__).resolve().parents[2]
 ATV = ROOT / 'userpatches/extensions/rkx-atv'
 
 

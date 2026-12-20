@@ -51,4 +51,5 @@ done
 printf 'invalid xz' > "$build/images/Armbian_26_Orangepi5-plus_trixie_vendor_6.1.172.img.xz"
 if bash tools/ci/package.sh atv "$build/images" "$t/rejected" 2>/dev/null; then exit 1; fi
 "${PYTHON:-python3}" -I tools/ci/test-import.py
-"${PYTHON:-python3}" packages/scripts/test_release.py
+"${PYTHON:-python3}" -I -B tools/ci/test-packages-release.py
+"${PYTHON:-python3}" -I -B tools/ci/test-packages-android.py

@@ -22,7 +22,6 @@ make -C packages release-linux
 | `deploy` | 验证两包后按文件替换到扩展目录，内容相同则跳过。不会触发编译或改写板端 |
 | `release-linux`、`release-android` | 单独构建、打包、校验和部署一侧，保持另一侧不变 |
 | `release` | 构建并发布两侧。Android 默认使用固定输入的独立交叉编译，无需完整 AOSP 或 `config.local.mk`，见 [Android 构建要求](ANDROID.md) |
-| `test` | 使用现有 Android 包和模拟 Weston 文件做离线回归，不改实际发布目录 |
 | `clean`、`distclean` | 删除 `packages/build/` 和 `packages/dist/`。后者还会清除 `packages/downloads/` |
 
 ## 虚拟机与宿主机分开使用
