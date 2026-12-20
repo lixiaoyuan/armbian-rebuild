@@ -15,6 +15,15 @@ sudo apt-get install build-essential python3 make git curl unzip tar e2fsprogs \
 - `docker` 仅用于 Weston；如本机为 Debian 13 arm64 可改用 `WESTON_BUILDER=native`。
 - 无需创建 `config.local.mk`。需要限制并发、复用已有 NDK 或本地镜像时，参考 [config.local.mk.example](config.local.mk.example)。
 
+## 准备本地镜像
+
+默认独立构建只从本地读取以下两个 ZIP，缺失时会列出下载链接和放置路径并停止。已有文件可以直接复用，无需解压或提交 Git。
+
+- [lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip](https://sourceforge.net/projects/waydroid-atv/files/images/vendor/waydroid_tv_arm64/lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip/download)
+- [lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip](https://sourceforge.net/projects/waydroid-atv/files/images/system/waydroid_tv_arm64/lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip/download)
+
+在虚拟机的仓库根目录执行 `mkdir -p packages/downloads`，将两份 ZIP 按原名上传到 `packages/downloads/`。本机仓库根目录已有的同名文件也可直接使用。每份镜像优先使用显式指定的 `ANDROID_VENDOR_ZIP` 或 `ANDROID_SYSTEM_ZIP`，未指定时依次查找仓库根目录、`packages/downloads/`。选中的文件必须通过清单中的 SHA-256 校验。单独构建 Weston 无需这两个文件。
+
 ## 一键构建
 
 ```sh
@@ -22,12 +31,12 @@ cd /path/to/armbian-rebuild
 make -C packages release
 ```
 
-首次执行会自动下载并校验所需输入到 `packages/downloads/`，在 `packages/build/` 编译，最后打包、校验并部署到 `userpatches/extensions/`。无需预先准备任何目录，也不读取旧编译产物。
+首次执行会自动下载并校验 NDK、MPP 等其余依赖，在 `packages/build/` 编译，最后打包、校验并部署到 `userpatches/extensions/`。
 
 也可分步执行：
 
 ```sh
-make -C packages download    # 仅下载并校验全部输入
+make -C packages download    # 校验本地镜像并下载其余依赖
 make -C packages doctor      # 检查主机工具与可选路径
 make -C packages android     # MPP、Codec2、minigbm 32/64、Waydroid HWC
 make -C packages linux       # Weston
@@ -69,6 +78,6 @@ JOBS := 8
 ## 维护与缓存
 
 - `make clean` 删除 `build/` 和 `dist/`，保留 `downloads/`。
-- `make distclean` 同时删除下载缓存；之后可完全离线重建的条件是已准备对应缓存或本地镜像。
-- 缓存文件校验失败会直接报错，不会静默使用损坏文件；删除报错中的缓存即可重新下载。
+- `make distclean` 会删除整个 `downloads/`，包括手动上传的 ZIP。请在本机保留原件。
+- 校验失败时，镜像 ZIP 需手动替换。其他自动下载的缓存可删除后重新构建。
 - 更换平台或工具链后先执行 `make clean`。构建成功只验证 ELF 架构、依赖和打包，不替代目标设备的注册与解码验收；参见 [NV15 验收说明](../docs/P4-NATIVE-10BIT-NV15.md)。

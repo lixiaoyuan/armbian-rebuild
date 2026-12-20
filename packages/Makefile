@@ -13,7 +13,7 @@ help:
 	@echo "clean (keep downloads) | distclean (remove downloads too)"
 
 doctor: doctor-linux doctor-android
-all: linux android
+all: android linux
 
 # Separate targets also support moving a release between the VM and the checkout.
 pack verify deploy:

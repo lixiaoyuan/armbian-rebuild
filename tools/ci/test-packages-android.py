@@ -1,5 +1,6 @@
 """Offline regression checks for the standalone builder."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -18,6 +19,44 @@ class AndroidTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
+
+    def image_fixture(self):
+        root = self.base / 'packages'
+        downloads = root / 'downloads'
+        downloads.mkdir(parents=True)
+        manifest = root / 'manifest.json'
+        entries = {kind: {'file': kind + '.zip', 'url': 'https://example.org/' + kind,
+                          'sha256': hashlib.sha256(kind.encode()).hexdigest()}
+                   for kind in ('vendor', 'system')}
+        manifest.write_text(json.dumps(entries))
+        self.enterContext(patch.multiple(standalone, ROOT=root, DOWNLOADS=downloads, MANIFEST=manifest))
+        self.enterContext(patch.dict(os.environ, ANDROID_VENDOR_ZIP='', ANDROID_SYSTEM_ZIP=''))
+        self.enterContext(patch.object(standalone, 'fetch', side_effect=AssertionError('unexpected download')))
+        return downloads
+
+    def test_missing_images_report_all_local_paths_and_urls(self):
+        downloads = self.image_fixture()
+        with self.assertRaises(ValueError) as error:
+            standalone.image_zips('vendor', 'system')
+        for kind in ('vendor', 'system'):
+            self.assertIn(str(downloads / (kind + '.zip')), str(error.exception))
+            self.assertIn('https://example.org/' + kind, str(error.exception))
+        (downloads / 'vendor.zip').write_bytes(b'vendor')
+        with self.assertRaises(ValueError) as error:
+            standalone.image_zips('vendor', 'system')
+        self.assertNotIn('vendor.zip', str(error.exception))
+        self.assertIn('system.zip', str(error.exception))
+
+    def test_local_images_and_explicit_override(self):
+        downloads = self.image_fixture()
+        vendor = downloads / 'vendor.zip'
+        system = self.base / 'system.zip'
+        vendor.write_bytes(b'vendor')
+        system.write_bytes(b'system')
+        self.assertEqual(standalone.image_zips('vendor', 'system'), {'vendor': vendor, 'system': system})
+        os.environ['ANDROID_VENDOR_ZIP'] = str(system)
+        with self.assertRaisesRegex(ValueError, 'SHA256'):
+            standalone.image_zips('vendor')
 
     def test_download_cache_verifies_input(self):
         artifact = self.base / 'archive'

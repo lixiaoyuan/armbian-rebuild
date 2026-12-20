@@ -14,7 +14,7 @@ make -C packages release-linux
 | `make -C packages` 后接 | 作用 |
 |---|---|
 | `help`、`doctor` | 列出命令、检查两侧环境。也可分别使用 `doctor-linux` 和 `doctor-android` |
-| `download` | 缓存 Weston 和 MPP 源码。单独下载用 `download-linux` 或 `download-android` |
+| `download` | 校验[手动提供的 Android 镜像](ANDROID.md#准备本地镜像)，下载其余依赖。可分别运行 `download-linux` 或 `download-android` |
 | `mpp`、`c2-rkmpp`、`minigbm`、`waydroid-hwc`、`weston-nv15` | 编译指定组件。Codec2 依赖 MPP |
 | `android`、`linux`、`all` | 编译到 `dist/android/vendor/` 或 `dist/linux/opt/weston-nv15/` |
 | `pack` | 使用两侧已有输出生成 `dist/release/` 中的两个包和配套 SHA-256 文件 |

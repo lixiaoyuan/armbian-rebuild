@@ -136,9 +136,6 @@ def download_standalone(targets):
             download_mpp()
     if 'c2-rkmpp' in targets or GRAPHICS.keys() & set(targets) or 'download-android' in targets or 'doctor-android' in targets:
         headers.download(DOWNLOADS)
-        standalone.image_zip('vendor')
-        if GRAPHICS.keys() & set(targets) or 'download-android' in targets or 'doctor-android' in targets:
-            standalone.image_zip('system')
     if GRAPHICS.keys() & set(targets) or 'download-android' in targets or 'doctor-android' in targets:
         graphics_deps.download(DOWNLOADS)
 
@@ -275,6 +272,10 @@ if __name__ == '__main__':
     parser.add_argument('target', choices=[*OUTPUTS, 'doctor-android', 'download-android'])
     name = parser.parse_args().target
     try:
+        if not legacy() and name != 'mpp':
+            import standalone
+            kinds = ('vendor',) if name == 'c2-rkmpp' else ('vendor', 'system')
+            standalone.image_zips(*kinds, verify=name in ('download-android', 'doctor-android'))
         check_env(OUTPUTS if name in ('download-android', 'doctor-android') else [name])
         if name == 'download-android':
             if legacy():
@@ -282,9 +283,9 @@ if __name__ == '__main__':
                 download_mpp()
             else:
                 download_standalone(set(OUTPUTS))
-            print('Android inputs downloaded and verified')
+            print('Android inputs prepared and verified')
         elif name == 'doctor-android':
-            print('Android build tools found; downloads are prepared automatically by make')
+            print('Android build tools found')
         else:
             build(name)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:

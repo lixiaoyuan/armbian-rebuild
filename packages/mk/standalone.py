@@ -69,22 +69,35 @@ def ensure_ndk(ndk):
         raise ValueError(f'Invalid ANDROID_NDK_HOME: {ndk}')
 
 
-def image_zip(kind):
-    entry = json.loads(MANIFEST.read_text())[kind]
-    override = os.getenv('ANDROID_' + kind.upper() + '_ZIP')
-    local = ROOT.parent / entry['file']
-    if override or local.exists():
-        source = Path(override).expanduser() if override else local
-        if digest(source) != entry['sha256']:
-            raise ValueError(f'SHA256 mismatch: {source}')
-        return source
-    return fetch(entry['url'], DOWNLOADS / entry['file'], entry['sha256'])
+def image_zips(*kinds, verify=True):
+    manifest = json.loads(MANIFEST.read_text())
+    sources = {}
+    errors = []
+    for kind in kinds:
+        entry = manifest[kind]
+        key = 'ANDROID_' + kind.upper() + '_ZIP'
+        override = os.getenv(key)
+        local = ROOT.parent / entry['file']
+        dest = DOWNLOADS / entry['file']
+        source = Path(override).expanduser() if override else (local if local.is_file() else dest)
+        if not source.is_file():
+            reason = '缺少镜像'
+        elif verify and digest(source) != entry['sha256']:
+            reason = 'SHA256 校验失败'
+        else:
+            sources[kind] = source
+            continue
+        hint = f'（由 {key} 指定）' if override else ''
+        errors.append(f"{reason}：{entry['file']}\n  下载：{entry['url']}\n  放置路径：{source}{hint}")
+    if errors:
+        raise ValueError('Android 镜像不会自动下载，请从本机上传或手动下载原始 ZIP 后重试。\n' + '\n'.join(errors))
+    return sources
 
 
 def extract_libs(kind, groups):
     # Read the ext4 image without mounting it or requiring root.
     import fcntl
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(image_zip(kind)) as archive:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, zipfile.ZipFile(image_zips(kind)[kind]) as archive:
         image = Path(tmp) / (kind + '.img')
         with archive.open(image.name) as source, image.open('wb') as dest:
             shutil.copyfileobj(source, dest, 1024 * 1024)

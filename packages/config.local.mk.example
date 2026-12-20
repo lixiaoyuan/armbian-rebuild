@@ -4,7 +4,7 @@ WESTON_BUILDER := docker
 
 # 复用已安装的 NDK r27c（默认下载到 packages/downloads/android-ndk-r27c）：
 # ANDROID_NDK_HOME := /opt/android-ndk-r27c
-# 使用本地镜像（默认读取 manifest 的下载地址并校验 SHA-256）：
+# 镜像只从本地读取（默认查找仓库根目录和 packages/downloads/），可指定其他位置：
 # ANDROID_VENDOR_ZIP := /path/to/lineage-23.2-20260313-MAINLINE-waydroid_tv_arm64-vendor.zip
 # ANDROID_SYSTEM_ZIP := /path/to/lineage-23.2-20260315-GAPPS-waydroid_tv_arm64-system.zip
 # 自定义 Codec2 编译器或响应文件（默认由 NDK 与已校验输入生成）：
