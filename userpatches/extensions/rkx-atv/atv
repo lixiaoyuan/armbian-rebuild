@@ -177,6 +177,10 @@ down() {
 
 # _up 和 _down 供 systemd 在运行目录就绪后调用。
 case ${1:-} in
+  _adb)
+    source /usr/local/lib/d3588-atv/adb.sh
+    adb_forward
+    ;;
   pair)
     [[ $# == 1 ]] || { echo 'Usage: sudo atv pair'; exit 2; }
     exec /usr/bin/python3 -I -u /usr/local/lib/d3588-atv/pair.py

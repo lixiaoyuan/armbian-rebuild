@@ -1,6 +1,7 @@
 [Unit]
 Description=D3588 Android TV on HDMI (tty8)
 Requires=user@1000.service
+Wants=d3588-adb.service
 After=user@1000.service systemd-logind.service network.target
 
 [Service]

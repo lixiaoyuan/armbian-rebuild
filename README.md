@@ -173,4 +173,6 @@ sudo atv status
 
 导入前接好 HDMI。`atv import` 校验并解压两个 ZIP、初始化 Waydroid、启用开机自启并立即启动 Android，随后离线安装 Aerial 和当贝市场，设置默认桌面并禁用配对页和 Google Play 商店。如果电视显示首次设置向导，按提示完成一次。
 
+ATV 启动后自动在所有 IPv4 网卡上转发 ADB（TCP 5555）。首次连接需在电视上确认电脑指纹，详见[局域网 ADB 指南](docs/WAYDROID.md#局域网-adb)。
+
 以后开机自动进入 Android，无需在电视上登录 Linux。通过 SSH 运行 `sudo atv status` 或 `sudo atv log` 检查服务。旧板补装和恢复方法见[ATV 应用配置](docs/WAYDROID.md#安装-aerial-桌面和当贝市场)。

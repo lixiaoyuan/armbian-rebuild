@@ -1,0 +1,11 @@
+[Unit]
+Description=D3588 Waydroid IPv4 ADB forwarding
+After=d3588-atv.service network.target
+PartOf=d3588-atv.service
+Requisite=d3588-atv.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/atv _adb
+Restart=on-failure
+RestartSec=10

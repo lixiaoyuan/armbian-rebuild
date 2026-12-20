@@ -20,6 +20,44 @@ sudo atv import "$HOME/atv"
 
 导入核对两个 ZIP 的 SHA-256、唯一 IMG、大小和 CRC，随后在板端运行 Waydroid 初始化并保留现有媒体配置覆盖。若两份 IMG 已落盘且存在 `/etc/waydroid-extra/.d3588-pending`，排除初始化错误、停掉 ATV 和 Waydroid 容器后可用 `sudo atv import --resume`。若提示拒绝覆盖，先核对已有系统和备份。已初始化的系统直接启动。
 
+## 局域网 ADB
+
+ATV 启动后，systemd 自动查询 Waydroid 的 `eth0` 地址并将板子的 `0.0.0.0:5555` 转发到 Android 的 TCP 5555。ATV 停止时转发随之关闭，重启时重新查询地址。网线和 Wi-Fi 可以同时使用，新增网卡或板端 IP 变化无需重新配置。
+
+> [!WARNING]
+> 所有可达的 IPv4 接口都能收到调试请求，包括公网和 VPN 接口。保留 RSA 授权，仅确认自己电脑的指纹。在不可信网络上请用防火墙限制 TCP 5555 的来源。
+
+在 Windows PowerShell 里选择一个可达的板端地址。以下以有线地址 `192.168.5.132` 为例，使用 Wi-Fi 时请换成对应地址。首次连接在电视上确认指纹，等 `adb devices` 显示 `device` 后安装 APK。
+
+```powershell
+adb connect 192.168.5.132:5555
+adb devices
+adb -s 192.168.5.132:5555 install -r "D:\Downloads\test.apk"
+```
+
+若连接失败，运行 `sudo journalctl -b -u d3588-adb -n 40`。如果之前手动启动了 `socat`，请先停止占用 5555 的旧进程。转发失败会自动重试，不影响电视桌面启动。
+
+### 授权弹窗为什么会消失
+
+本项目的 Waydroid 镜像能在 `adb_enabled=0` 时单独启动 `adbd`，此时 Android 调试管理器不会处理授权。开启调试后，如果 `service.adb.tcp.port` 仍为空，LineageOS 23.2 的 [TvUsbDebuggingActivity](https://github.com/LineageOS/android_packages_apps_TvSystemUI/blob/lineage-23.2/src/com/android/systemui/tv/usb/TvUsbDebuggingActivity.java) 会监听 USB 断开事件，导致容器内的授权框立即关闭。日志依次出现 `USB disconnected` 和 `Denying adb confirmation`。
+
+转发服务检查 `ro.adb.secure=1`，声明实际 TCP 端口 `5555` 并开启 `adb_enabled`，仍需本人在电视上授权。遇到其他自定义端口时会拒绝启动。可用 `sudo waydroid shell -- dumpsys adb` 核对 `connected_to_adb=true`，该值仅表示调试管理器已连接，电脑是否获准以 `adb devices` 为准。
+
+### 旧板升级
+
+在板上从本仓库根目录执行以下命令。若本地改过 `atv`，请先备份。无需重新导入 Android 镜像。
+
+```bash
+src=userpatches/extensions/rkx-atv
+sudo apt-get install socat
+sudo install -m755 "$src/atv" /usr/local/bin/atv
+sudo install -Dm644 "$src/adb.sh" /usr/local/lib/d3588-atv/adb.sh
+sudo install -Dm644 -t /etc/systemd/system "$src/d3588-atv.service" "$src/d3588-adb.service"
+sudo systemctl daemon-reload
+# 如果 ATV 已在运行，立即启动转发，无需重启电视
+sudo systemctl is-active --quiet d3588-atv && sudo systemctl restart d3588-adb
+```
+
 ## 启动和验收
 
 插好 HDMI，再运行以下命令。启动时会占用 tty8 和 `wayland-0`，请先退出手动启动的 Weston。

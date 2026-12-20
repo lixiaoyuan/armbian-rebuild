@@ -11,6 +11,7 @@ bash tools/ci/test-bsp.sh
 bash tools/ci/test-kernel.sh
 bash tools/ci/test-bluetooth.sh
 bash tools/ci/test-atv-apps.sh
+bash tools/ci/test-atv-adb.sh
 "${PYTHON:-python3}" -I -B tools/ci/test-atv-pair.py
 "${PYTHON:-python3}" -I tools/ci/test-atv-splash.py
 bash tools/ci/test-linux.sh

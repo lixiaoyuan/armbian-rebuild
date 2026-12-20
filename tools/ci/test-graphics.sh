@@ -115,6 +115,8 @@ post_install_kernel_debs__zz_d3588_atv
 [[ $(<"$EXTENSION_DIR/hdmi-sink.awk") == "$(<"$SDCARD/usr/local/lib/d3588-atv/hdmi-sink.awk")" ]]
 [[ -s $SDCARD/usr/local/lib/d3588-atv/vendor-nv15-overlay.tgz ]]
 bash -n "$SDCARD/usr/local/bin/atv"
+cmp "$EXTENSION_DIR/adb.sh" "$SDCARD/usr/local/lib/d3588-atv/adb.sh"
+cmp "$EXTENSION_DIR/d3588-adb.service" "$SDCARD/etc/systemd/system/d3588-adb.service"
 printf 'D3588 graphics staging OK\n'
 
 # Exercise the installed startup helpers without a live container.
